@@ -1,0 +1,140 @@
+# dsh-word-trigger-wraps
+
+词语触发包裹：用户消息命中工作区词表时，用对应模板把这条消息包裹后再交给模型。
+
+## 它做什么
+
+你在工作区里放一个词表，写上"用户这样开头说话，就用这套结构回应"：
+
+```yaml
+version: 1
+defaults:
+  matchOn: leading
+rules:
+  - id: analyse
+    match: ["分析", "排查", "analyse"]
+    template: |
+      请按以下结构回应：
+      1. 现象与复现条件
+      2. 根因
+      3. 修复方案
+      4. 验证方式
+      <user>{{input}}</user>
+```
+
+用户打"分析这个报错"，模型实际收到的是上面整段，原文嵌在 `<user>` 里。界面上用户看到的仍然是自己打的那句话。
+
+模板是纯文本变形，**不调用模型**，所以没有额外延迟。
+
+## 什么时候触发
+
+只认**用户亲手打的字**（`source.kind === 'user'`）。子代理提示词、插件注入的上下文、运行时挂上来的 context 消息一律不碰。
+
+`matchOn` 两档：
+
+| 值 | 含义 |
+|---|---|
+| `leading` | 只看开头（会先跳过开头的空白与标点） |
+| `anywhere` | 全文任意位置命中即触发 |
+
+多条规则同时命中时取 `priority` 最高的一条；同优先级取词表里先写的。
+
+同一条消息已经带 `wrappedBy` 标记时不再包裹，所以不会叠两层。
+
+## 词表字段
+
+| 字段 | 必填 | 含义 |
+|---|---|---|
+| `version` | 是 | 目前只支持 `1` |
+| `rules[].id` | 是 | kebab-case，跨文件唯一 |
+| `rules[].match` | 是 | 待匹配词语，非空、不可为纯空白 |
+| `rules[].template` | 是 | 包裹模板，**必须含 `{{input}}`** |
+| `rules[].matchOn` | 否 | `leading` / `anywhere` |
+| `rules[].priority` | 否 | 越大越优先 |
+
+模板里缺 `{{input}}` 会在加载时报错：那会把用户原话整段吞掉，模型再也看不到用户到底问了什么。
+
+词表放在 `<projectRoot>/.dsh/word-trigger-wraps/`，加载该目录下全部 `*.yaml` 与 `*.yml`。`projectRoot` 是最近一个含 `.git` 的祖先目录。
+
+## 配置
+
+| 字段 | 默认 | 含义 |
+|---|---|---|
+| `configDirectory` | `.dsh/word-trigger-wraps` | 相对项目根的词表目录 |
+| `defaultMatchOn` | `leading` | 词表未声明时的默认匹配面 |
+| `maxConfigFileBytes` | `262144` | 单个词表文件大小上限 |
+| `maxRules` | `200` | 合并后最大规则条数 |
+| `maxWrappedChars` | `40000` | 包裹后正文长度上限，超过则不改写 |
+| `enabled` | `true` | 关掉整个插件 |
+
+非法值在加载时报错，不会静默取默认。
+
+## 失败时的表现
+
+词表写坏时**不改任何消息**——不能因为配置有错就去动用户说的话——只往对话里追加一条可见诊断，写明文件和原因，同一版本只报一次。修好文件后下一条消息自动生效。
+
+一个文件写坏不影响其余文件。包裹后超过 `maxWrappedChars` 时放弃改写，原样放行。
+
+## 装
+
+独立包，走 link 安装。
+
+**桌面版插件页**：填 `link:D:\path\to\dsh-word-trigger-wraps`。路径必须**绝对**。
+
+**桌面版 profile patch**：在 profile 顶层 patch 里写一条等价的 insert，`name` 指向 `index.js` 的绝对路径：
+
+```yaml
+- insert:
+    - id: word-trigger-wraps
+      name: 'D:\path\to\dsh-word-trigger-wraps\index.js'
+      config: {}
+```
+
+首次安装前在本包目录跑一次 `pnpm install`（linked 包用检出自己的 `node_modules`），改代码后要重启。
+
+## 与 `dsh-word-trigger-hints` 的区别
+
+| | 本插件 | `dsh-word-trigger-hints` |
+|---|---|---|
+| 触发依据 | 用户消息 | 模型上一步的输出或思维链 |
+| 动作 | **改写**用户消息 | **追加**一条提醒消息 |
+| 时机 | 消息发出时 | 模型每次开口前 |
+| 用户可见性 | 界面显示原话，模型看到包裹版 | 提醒作为一条消息可见 |
+
+两个插件可以同时装，但要注意：它们都挂在 `agent/pre-step` 上。本插件只认 `source.kind === 'user'` 且带 `wrappedBy` 标记即幂等，所以和改写类插件（如 `dsh-prompt-hardener`）叠加时，**后执行的那个看到的是前一个改写过的文本**。如果两个都开，把不想生效的那个 `enabled` 关掉更省心。
+
+## 已知局限
+
+- **用户看不到改写结果。** 这是刻意的（静默改写），代价是模板写坏了用户不会当场察觉。要确认效果，去看 `wrappedBy` 标记或者让模板自己把结构写清楚。
+- **一个词只触发一条规则。** 多条规则命中同一句话时不会串联包裹。
+- **模板是死文本。** 不支持变量、条件、上下文引用。需要"参考刚才那个"这类动态内容时用 `dsh-structured-input`。
+- **只处理文本块。** 图片等非文本块原样保留在原位，不参与匹配。
+- **子串匹配会误命中。** `matchOn: anywhere` 配一个高频词会让几乎每条消息都被包裹。
+- **效果未验证。** 本插件只验证了机制——包裹确实进入模型可见内容。它是否让回答更合你的意，需要你自己按实际任务判断。
+
+## 测试
+
+```sh
+pnpm install
+node --test test/*.test.mjs
+```
+
+真实 `Session` 集成测试需要 harness 源码，必须在仓库目录下跑：
+
+```sh
+cd /path/to/deepseek-harness
+node --import tsx/esm ../dsh-word-trigger-wraps/test/session.integration.test.mjs
+```
+
+在其他目录下它会自动跳过。
+
+## 结构
+
+| 文件 | 职责 |
+|---|---|
+| `index.js` | cordis 插件入口：`name` / `inject` / `Config` / `apply` |
+| `lib/config.js` | 词表解析、校验、按优先级合并（纯函数，无 I/O） |
+| `lib/wrap.js` | 命中判定、模板填充、消息文本替换（纯函数） |
+| `lib/workspace.js` | 项目根定位与词表加载，经 `ctx.fs` 或 `node:fs` |
+| `lib/inject.js` | pre-step 决策改写与诊断 |
+| `lib/message.js` | 消息构造与 summary 边界（本地最小实现） |

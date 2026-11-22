@@ -1,0 +1,11 @@
+# bundle 层：把插件行插进装配树。
+#
+# 当本包被列进 profile 的 `dsh.profile.bundles`，装配器会读这一层，把下面这条 entry
+# 插进根条目表，host 半边随之加载。
+#
+# 桌面版（Electron）的 profile 由应用独占、CLI 装不进去，改为在 profile 顶层 patch
+# 里写一条等价的 `- insert:`，name 写成指向 index.js 的绝对路径。
+- insert:
+    - id: word-trigger-wraps
+      name: 'dsh-word-trigger-wraps'
+      config: {}

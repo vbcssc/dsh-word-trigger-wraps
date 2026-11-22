@@ -1,0 +1,43 @@
+{
+  "name": "dsh-word-trigger-wraps",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "词语触发包裹：用户消息命中工作区词表时，用对应模板把这条消息包裹后再交给模型（DSH 插件）。",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "dependencies": {
+    "yaml": "^2.9.0"
+  },
+  "peerDependencies": {
+    "@deepseek-ai/cordis": "*"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "word-trigger",
+    "prompt-wrap"
+  ],
+  "license": "MIT"
+}
