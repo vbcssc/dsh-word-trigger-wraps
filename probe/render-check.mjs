@@ -56,9 +56,20 @@ const harness = `<!doctype html>
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; background: #1b1b1f; color: #e8e8ea; }
   #root { padding: 16px; }
-  .wtw-hostbar { display: flex; gap: 8px; align-items: center; padding: 10px;
+  /* 右侧栏「开始」页：一张卡片 + 打开后的面板。 */
+  .wtw-guide { display: flex; flex-direction: column; gap: 10px; padding: 12px;
     border: 1px dashed #666; border-radius: 8px; margin-bottom: 16px; }
-  .wtw-hostbar::before { content: "输入框工具栏 →"; font-size: 12px; opacity: .6; }
+  .wtw-guide-label { font-size: 12px; opacity: .6; }
+  .wtw-card-entry { text-align: left; font: inherit; font-size: 15px; padding: 16px 18px;
+    border-radius: 10px; cursor: pointer; color: inherit;
+    border: 1px solid rgba(255,255,255,.14); background: rgb(35,35,36); }
+  .wtw-pane { box-sizing: border-box; width: 420px; height: 620px; overflow: hidden;
+    display: flex; flex-direction: column; border-radius: 10px;
+    border: 1px solid rgba(255,255,255,.14); background: rgb(15,17,21); }
+  .wtw-pane.empty { align-items: center; justify-content: center; opacity: .5; font-size: 13px; }
+  .wtw-pane-chip { padding: 8px 12px; font-size: 12px; opacity: .7;
+    border-bottom: 1px solid rgba(255,255,255,.1); }
+  .wtw-pane > *:last-child { flex: 1; min-height: 0; }
 
   /* 还原宿主 Modal.module.css 的布局尺寸，否则截图看不出真实间距：
      title 行 22/14/12/24、body 左右 24、footer 右对齐 24、卡片 380px 起。 */
@@ -117,19 +128,10 @@ const h = React.createElement;
 
 /** 槽位运行时最小桩：登记注册项。 */
 window.__REGS__ = {};
+/** 已注册的标签页类型。 */
+window.__TAB_TYPES__ = [];
 window.__LOGS__ = [];
 const record = (kind, text) => window.__LOGS__.push(kind + ': ' + text);
-
-/** 极简 store：open/close 驱动订阅者重渲染。 */
-function makeStoreHandle() {
-  const listeners = new Set();
-  const state = { open: false };
-  return {
-    state,
-    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
-    emit() { for (const fn of [...listeners]) fn(); },
-  };
-}
 
 /** 原语桩：只保证是真 DOM 元素，交互行为交给浏览器。 */
 function Button(props) {
@@ -158,49 +160,40 @@ function Modal(props) {
   );
 }
 
-/** 极简 defineStore：返回带 init/actions 的句柄。 */
-function defineStore(spec) {
-  return { spec };
-}
-
-/** 把 state + actions 包成组件侧 API。 */
-function makeStoreApi(handle, spec) {
-  const draft = { ...spec.init() };
-  const actions = {};
-  for (const [name, fn] of Object.entries(spec.actions)) {
-    actions[name] = (...args) => {
-      fn(draft, ...args);
-      handle.state.open = draft.open;
-      handle.emit();
-    };
-  }
-  return {
-    useStore: selector => {
-      // 组件里通过 React.useState 强制重渲染由宿主负责；桩里直接读。
-      return selector(draft);
-    },
-    actions,
-    draft,
-  };
-}
-
-/** 渲染宿主：把两个槽位的组件挂进真实 React 树。 */
+/**
+ * 宿主：模拟右侧栏「开始」页 + 打开后的标签页。
+ *
+ * 卡片的真实来源是已注册的标签页类型的 guide 条目，点击打开该 kind；
+ * 标签页 body 按 kind 派发到 sidebar.right.pane.tab 的注册项。这里照此还原。
+ */
 function Host() {
-  const [, bump] = React.useState(0);
-  React.useEffect(() => hostStore.subscribe(() => bump(n => n + 1)), []);
-  const left = window.__REGS__['conversation.input.left'];
-  const dock = window.__REGS__['conversation.input.dock'];
-  const api = hostApi;
+  const [openKind, setOpenKind] = React.useState(null);
+  window.__SET_OPEN_KIND__ = setOpenKind;
+  const type = window.__TAB_TYPES__[0];
+  const chip = window.__REGS__['sidebar.right.pane.tab.title'];
+  const body = window.__REGS__['sidebar.right.pane.tab'];
+  const cards = type && Array.isArray(type.guide) ? type.guide : [];
   return h('div', null,
-    h('div', { className: 'wtw-hostbar' },
-      left ? h(left.component, { sessionId: 's1', useStore: api.useStore, actions: api.actions }) : h('span', null, '(未注册按钮)'),
+    h('div', { className: 'wtw-guide' },
+      h('div', { className: 'wtw-guide-label' }, '开始页卡片 →'),
+      cards.length === 0
+        ? h('span', null, '(未注册卡片)')
+        : cards.map(entry => h('button', {
+            key: entry.id,
+            className: 'wtw-card-entry',
+            onClick: () => setOpenKind(type.kind),
+          }, entry.title())),
     ),
-    dock ? h(dock.component, { sessionId: 's1', useStore: api.useStore, actions: api.actions }) : h('span', null, '(未注册面板)'),
+    openKind === null
+      ? h('div', { className: 'wtw-pane empty' }, '(右侧栏未打开)')
+      : h('div', { className: 'wtw-pane' },
+          h('div', { className: 'wtw-pane-chip' },
+            chip === undefined ? h('span', null, '(无标题注册)') : h(chip.component, {}),
+          ),
+          body === undefined ? h('span', null, '(未注册 body)') : h(body.component, { sessionId: 's1' }),
+        ),
   );
 }
-
-const hostStore = makeStoreHandle();
-let hostApi = null;
 
 /** 载入插件：它自己会调 window.__ModuleLoader__.load。 */
 window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor; } };
@@ -212,12 +205,12 @@ window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor
   const requireStub = id => {
     if (id === 'react') return React;
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal, Button, Input };
-    if (id === '@deepseek-ai/dsh-client-store') return { defineStore };
     throw new Error('unexpected require: ' + id);
   };
+
+  // 插件源码是 ESM 包装的工厂，这里不给 require 之外的平台模块。
   const plugin = descriptor.factory(requireStub);
 
-  // 槽位运行时桩。
   const ctx = {
     effect(fn) { try { return fn(); } catch (e) { record('effect-error', String(e && e.stack || e)); return () => {}; } },
     slots: {
@@ -228,31 +221,20 @@ window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor
       },
       entries(name) { return window.__REGS__[name] ? [window.__REGS__[name]] : []; },
     },
+    sidebarRightTabs: {
+      register(definition) {
+        window.__TAB_TYPES__.push(definition);
+        return () => { window.__TAB_TYPES__ = window.__TAB_TYPES__.filter(t => t !== definition); };
+      },
+    },
   };
 
-  // 先应用一次，拿到 store handle，再构造组件侧 API。
-  const originalCreateStore = defineStore;
-  let capturedSpec = null;
-  window.__defineStore_specs = [];
   plugin.apply(ctx);
 
-  const reg = window.__REGS__['conversation.input.left'];
-  if (reg === undefined) { record('fatal', '输入框工具栏槽位没有注册'); }
-  else {
-    // 从注册项里取出 store 声明（defineStore 的 spec），据此造组件侧 API。
-    const spec = reg.options.store && reg.options.store.spec;
-    if (spec === undefined) record('fatal', '注册项没有 store handle');
-    else {
-      const draft = { ...spec.init() };
-      const actions = {};
-      for (const [name, fn] of Object.entries(spec.actions)) {
-        actions[name] = (...args) => { fn(draft, ...args); hostStore.state.open = draft.open; hostStore.emit(); };
-      }
-      hostApi = { useStore: selector => selector(draft), actions };
-    }
-  }
-
   record('registered', Object.keys(window.__REGS__).join(', ') || '(none)');
+  record('tabTypes', window.__TAB_TYPES__.map(t => t.kind).join(', ') || '(none)');
+  // 测试钩子：模拟标签页被关闭（真实宿主里是点标签页的 ×）。
+  window.__CLOSE_TAB__ = () => window.__SET_OPEN_KIND__(null);
   ReactDOM.createRoot(document.getElementById('root')).render(h(Host));
 })();
 </script>
@@ -285,36 +267,43 @@ await page.waitForTimeout(1200)
 const logs = await page.evaluate(() => window.__LOGS__)
 console.log('  插件日志:', logs.join(' | ') || '(无)')
 
-// 1. 两个槽位都注册上了
+// 1. 注册的是标签页类型 + body + title，不再碰输入框工具栏
 const regs = await page.evaluate(() => Object.keys(window.__REGS__))
-if (!regs.includes('conversation.input.left')) note('输入框工具栏槽位未注册')
-else pass('输入框工具栏槽位已注册')
-if (!regs.includes('conversation.input.dock')) note('面板槽位未注册')
-else pass('面板槽位已注册')
+const tabTypes = await page.evaluate(() => window.__TAB_TYPES__.map(t => t.kind))
+if (regs.some(name => name.startsWith('conversation.input.'))) note('仍在往输入框工具栏注册，应已移除')
+else pass('不再注册输入框工具栏槽位')
+if (tabTypes.length !== 1) note(`应注册 1 个标签页类型，实际 ${tabTypes.length}`)
+else pass(`标签页类型已注册: ${tabTypes[0]}`)
+if (!regs.includes('sidebar.right.pane.tab')) note('标签页 body 未注册')
+else pass('标签页 body 已注册')
+if (!regs.includes('sidebar.right.pane.tab.title')) note('标签页标题未注册')
+else pass('标签页标题已注册')
 
 // 2. 语言：中文浏览器 + <html> 无 lang 时应渲染中文，而不是英文
-const rendered = await page.locator('.wtw-hostbar button').first().innerText().catch(() => '')
 const expectZh = (process.env.WTW_LOCALE ?? 'zh-CN').startsWith('zh')
+const card = page.locator('.wtw-card-entry').first()
+const rendered = await card.innerText().catch(() => '')
 if (expectZh && rendered !== '包裹词表') note(`应为中文，实际渲染: ${JSON.stringify(rendered)}`)
 else if (!expectZh && rendered !== 'Wrap rules') note(`应为英文，实际渲染: ${JSON.stringify(rendered)}`)
 else pass(`语言正确: ${rendered}`)
 
-// 3. 按钮真的渲染出来
-const trigger = page.getByRole('button', { name: rendered })
-if (await trigger.count() === 0) {
-  note('工具栏没有渲染出「包裹词表」按钮')
-  await page.screenshot({ path: `${OUT}/r01-no-trigger.png` })
-} else pass('工具栏按钮已渲染')
-await page.screenshot({ path: `${OUT}/r01-toolbar.png` })
+// 3. 「开始」页必须有这张卡片；没有卡片等于入口不存在
+if (await card.count() === 0) {
+  note('「开始」页没有渲染出卡片')
+  await page.screenshot({ path: `${OUT}/r01-no-card.png` })
+} else pass('「开始」页卡片已渲染')
+await page.screenshot({ path: `${OUT}/r01-guide.png` })
 
-// 3. 点开面板
-await trigger.first().click()
+// 4. 点卡片后右侧栏里出现面板
+await card.click()
 await page.waitForTimeout(600)
-const dialog = page.getByRole('dialog')
-if (await dialog.count() === 0) {
-  note('点击按钮后面板没打开')
+if (await page.locator('.wtw-tab').count() === 0) {
+  note('点击卡片后标签页没打开')
   await page.screenshot({ path: `${OUT}/r02-no-panel.png` })
-} else pass('面板已打开')
+} else pass('标签页已打开')
+// 标签页里不应出现遮罩式弹窗
+if (await page.getByRole('dialog').count() > 0) note('标签页形态不应再渲染 Modal 遮罩')
+else pass('标签页形态没有遮罩')
 await page.screenshot({ path: `${OUT}/r02-empty.png` })
 
 // 4. 空态
@@ -332,11 +321,14 @@ if (process.env.WTW_DEBUG === '1') {
   console.log('  [debug] dialog HTML:', dump.slice(0, 1200))
 }
 
-// 5. 三个按钮齐全
-for (const label of [L.add, L.cancel, L.save]) {
-  if (await page.getByRole('button', { name: label }).count() === 0) note(`底栏缺少「${label}」`)
-  else pass(`底栏有「${label}」`)
+// 5. 标签页里的动作：新增在列表上方，底部只有保存（没有遮罩，也就没有面板级取消）
+for (const label of [L.add, L.save]) {
+  if (await page.getByRole('button', { name: label }).count() === 0) note(`标签页缺少「${label}」`)
+  else pass(`标签页有「${label}」`)
 }
+if (await page.locator('.wtw-footer').getByRole('button', { name: L.cancel }).count() > 0) {
+  note('标签页底部不该有面板级「取消」')
+} else pass('标签页底部没有面板级「取消」')
 
 // 6. 新增
 await page.getByRole('button', { name: L.add }).click()
@@ -438,11 +430,11 @@ const afterDelete = await page.locator('.wtw-card').count()
 if (afterDelete >= beforeDelete) note(`删除无效: ${beforeDelete} → ${afterDelete}`)
 else pass(`删除生效: ${beforeDelete} → ${afterDelete}`)
 
-// 14. 取消关闭
-await page.getByRole('button', { name: L.cancel }).click()
+// 14. 关闭标签页后面板消失
+await page.evaluate(() => window.__CLOSE_TAB__())
 await page.waitForTimeout(500)
-if (await page.getByRole('dialog').count() > 0) note('点「取消」面板没关闭')
-else pass('点「取消」能关闭')
+if (await page.locator('.wtw-tab').count() > 0) note('关闭标签页后面板仍在')
+else pass('关闭标签页后面板消失')
 await page.screenshot({ path: `${OUT}/r07-closed.png` })
 
 // 15. 反复开合不得狂闪。
@@ -453,9 +445,9 @@ await page.evaluate(() => {
   window.__OBS__.observe(document.getElementById('root'), { childList: true, subtree: true })
 })
 for (let round = 0; round < 3; round += 1) {
-  await trigger.first().click()
+  await page.locator('.wtw-card-entry').first().click()
   await page.waitForTimeout(800)
-  await page.getByRole('button', { name: L.cancel }).click()
+  await page.evaluate(() => window.__CLOSE_TAB__())
   await page.waitForTimeout(800)
 }
 const mutations = await page.evaluate(() => { window.__OBS__.disconnect(); return window.__MUTATIONS__ })
@@ -464,7 +456,7 @@ if (mutations > 200) note(`开关 3 轮 DOM 变更 ${mutations} 次，疑似狂�
 else pass(`开关 3 轮 DOM 变更 ${mutations} 次，无狂闪`)
 
 // 16. 规则很多时：新增按钮仍在固定位置，且新规则会滚进可视区。
-await trigger.first().click()
+await page.locator('.wtw-card-entry').first().click()
 await page.waitForTimeout(900)
 for (let i = 0; i < 6; i += 1) {
   const addBtn = page.getByRole('button', { name: L.add })

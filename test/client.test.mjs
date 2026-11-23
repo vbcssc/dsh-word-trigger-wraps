@@ -37,10 +37,11 @@ test('两条路由常量与宿主一致', async () => {
   assert.equal(internals.SAVE_ROUTE, '/plugins/dsh-word-trigger-wraps/save')
 })
 
-test('插件名等于包名，且声明了 slots', async () => {
+test('插件名等于包名，声明了 slots 与 sidebarRightTabs', async () => {
   const { plugin } = await loadClient()
   assert.equal(plugin.name, 'dsh-word-trigger-wraps')
-  assert.deepEqual(plugin.inject, ['slots'])
+  // 入口是右侧栏「开始」页的卡片，卡片来自已注册的标签页类型，所以要这两个服务。
+  assert.deepEqual(plugin.inject, ['slots', 'sidebarRightTabs'])
   assert.equal(typeof plugin.apply, 'function')
 })
 
@@ -118,77 +119,61 @@ test('CSS 不含未插值的模板标记', async () => {
  * 会让 hooks 落在渲染上下文之外，表现为按钮完全不出现。判据是"组件作为函数被 React 调"，
  * 而不是"被自己的装备代码调"。
  */
-test('按钮与面板都作为组件被渲染，且共享同一个 store handle', async () => {
+test('注册一个标签页类型，并在它的 body 与 title 座位挂上模块级组件', async () => {
   const registered = {}
-  const plugin = await (async () => {
-    const bucket = []
-    // 样式挂载要碰 DOM：给一个最小 document 桩，别让测试依赖 jsdom。
-    globalThis.document = {
-      documentElement: { lang: 'zh-CN' },
-      getElementById: () => null,
-      createElement: () => ({ id: '', textContent: '', remove: () => {} }),
-      head: { appendChild: () => {} },
-    }
-    globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
-    await import(`../client.js?v=${Math.random()}`)
-    const fakeRequire = id => {
-      if (id === 'react') {
-        return {
-          createElement: (type, props, ...kids) => ({ type, props: props ?? {}, kids, __el: true }),
-          useState: () => [false, () => {}],
-          useEffect: () => {},
-          useCallback: fn => fn,
-        }
+  const tabTypes = []
+  const bucket = []
+  globalThis.document = {
+    documentElement: { lang: 'zh-CN' },
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', remove: () => {} }),
+    head: { appendChild: () => {} },
+  }
+  globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
+  await import(`../client.js?v=${Math.random()}`)
+  const fakeRequire = id => {
+    if (id === 'react') {
+      return {
+        createElement: (type, props, ...kids) => ({ type, props: props ?? {}, kids, __el: true }),
+        useState: () => [false, () => {}],
+        useEffect: () => {},
+        useCallback: fn => fn,
       }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
-      if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ __store: spec }) }
-      throw new Error(`unexpected require: ${id}`)
     }
-    return bucket[0].factory(fakeRequire)
-  })()
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    throw new Error(`unexpected require: ${id}`)
+  }
+  const plugin = bucket[0].factory(fakeRequire)
 
-  // 模拟 slots 运行时：记录注册项，开合状态由 store 的 actions 驱动。
-  const state = { open: false }
   const ctx = {
     effect: fn => fn(),
     slots: {
       inject: (_name, fn) => fn(),
       register: (options, component) => { registered[options.name] = { options, component } },
     },
+    sidebarRightTabs: { register: definition => { tabTypes.push(definition); return () => {} } },
   }
   plugin.apply(ctx)
 
-  const trigger = registered['conversation.input.left']
-  const panel = registered['conversation.input.dock']
-  assert.ok(trigger, '输入框工具栏必须注册按钮')
-  assert.ok(panel, '面板必须注册到 dock')
+  // 卡片列表来自已注册的类型：只挂 body 而不注册类型，那张卡不会出现。
+  assert.equal(tabTypes.length, 1, '必须注册一个标签页类型')
+  const type = tabTypes[0]
+  assert.equal(type.kind, 'word-trigger-wraps')
+  assert.equal(typeof type.title, 'function')
+  assert.equal(type.guide?.length, 1, 'guide 条目决定「开始」页那张卡')
+  assert.equal(typeof type.guide[0].title, 'function')
 
-  // 两个注册必须指向同一个 store handle，否则按钮点开的东西面板看不到。
-  assert.equal(trigger.options.store, panel.options.store)
+  const body = registered['sidebar.right.pane.tab']
+  const title = registered['sidebar.right.pane.tab.title']
+  assert.ok(body, '标签页 body 必须注册')
+  assert.ok(title, '标签页标题必须注册')
+  // key 必须与类型判别值一致，否则点卡片打开的是空页。
+  assert.equal(body.options.key, type.kind)
+  assert.equal(title.options.key, type.kind)
 
-  // 按钮在面板关闭时也必须渲染出来——这是"完全看不到入口"这个故障的判据。
-  const button = trigger.component({
-    sessionId: 's1',
-    useStore: selector => selector(state),
-    actions: { open: () => { state.open = true } },
-  })
-  assert.equal(button.kind ?? button.type, 'Button')
-
-  // 面板闭合时不渲染。
-  assert.equal(panel.component({
-    sessionId: 's1',
-    useStore: selector => selector(state),
-    actions: { close: () => { state.open = false } },
-  }), null)
-
-  // 点击按钮后，面板应当渲染出一个真实元素而不是直接调用组件的结果。
-  state.open = true
-  const opened = panel.component({
-    sessionId: 's1',
-    useStore: selector => selector(state),
-    actions: { close: () => { state.open = false } },
-  })
-  assert.ok(opened !== null && opened !== undefined, '打开后必须渲染面板')
+  // body 是标签页形态：渲染出元素，且不套 Modal 外壳（没有遮罩可点）。
+  const rendered = body.component({ sessionId: 's1' })
+  assert.ok(rendered !== null && rendered !== undefined, '标签页必须渲染内容')
 })
 
 test('底栏按钮不折行，取消能真正关闭面板', async () => {

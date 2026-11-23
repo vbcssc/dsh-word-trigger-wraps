@@ -22,7 +22,6 @@ window.__ModuleLoader__.load({
     const { Modal, Button, Input } = require('@deepseek-ai/dsh-client-ui-primitives')
     // 槽位之间共享状态的正式约定：按钮与面板声明同一个 handle，渲染器按
     // 「handle × sessionId」共享实例。
-    const { defineStore } = require('@deepseek-ai/dsh-client-store')
 
     /** 必须等于 host 包名。 */
     const name = 'dsh-word-trigger-wraps'
@@ -33,6 +32,8 @@ window.__ModuleLoader__.load({
 
     /** 样式前缀。 */
     const NS = 'wtw'
+    /** 标签页类型判别值：`openTab` 用它开页，body/title 用它挂组件。 */
+    const TAB_KIND = 'word-trigger-wraps'
 
     /**
      * 当前语言下的文案查询。
@@ -444,39 +445,34 @@ window.__ModuleLoader__.load({
         }
       }
 
-      return h(Modal, {
-        open: true,
-        onClose: cancel,
-        title: translate('panelTitle'),
-        closeLabel: translate('close'),
-        className: `${NS}-panel`,
-        footer: h('div', { className: `${NS}-footer` },
-          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: cancel }, translate('cancel')),
-          h(Button, {
-            variant: 'primary',
-            size: 'sm',
-            disabled: busy,
-            onClick: () => { void save() },
-          }, busy ? translate('saving') : translate('save')),
-        ),
-      },
+      const actionBar = h('div', { className: `${NS}-footer` },
+        h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: cancel }, translate('cancel')),
+        h(Button, {
+          variant: 'primary',
+          size: 'sm',
+          disabled: busy,
+          onClick: () => { void save() },
+        }, busy ? translate('saving') : translate('save')),
+      )
+
+      const body = [
         // 说明与路径做成同一档小字元信息，紧贴内容区顶部；空状态用正文级字号。
-        h('div', { className: `${NS}-meta` },
+        h('div', { key: 'meta', className: `${NS}-meta` },
           h('p', { className: `${NS}-desc` }, translate('panelDesc')),
           directory !== '' ? h('p', { className: `${NS}-path` }, `${translate('directory')}: ${directory}`) : null,
         ),
-        message !== '' ? h('p', { className: `${NS}-note` }, message) : null,
+        message !== '' ? h('p', { key: 'note', className: `${NS}-note` }, message) : null,
         // 「新增规则」放在列表上方而不是底部：规则多了以后，底部的按钮要滚过整屏表单
         // 才够得着，而新增这个动作和列表内容无关，位置应当固定。
         // 用 outline 而不是 ghost：ghost 变体是纯文字，夹在"共 N 条"旁边会被当成小标题。
-        h('div', { className: `${NS}-addrow` },
+        h('div', { key: 'add', className: `${NS}-addrow` },
           h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: add }, translate('add')),
           h('span', { className: `${NS}-spacer` }),
           entries.length > 0
             ? h('span', { className: `${NS}-count` }, translate('ruleCount')(entries.length))
             : null,
         ),
-        h('div', { className: `${NS}-list` },
+        h('div', { key: 'list', className: `${NS}-list` },
           entries.length === 0
             ? h('p', { className: `${NS}-empty` }, translate('empty'))
             : entries.map((entry, index) => h(EntryCard, {
@@ -491,41 +487,52 @@ window.__ModuleLoader__.load({
               onEdit: at => expand(at, false),
             })),
         ),
-      )
+      ]
+
+      // 标签页里没有"关闭"这回事：取消的语义降级为"丢弃未保存改动"，
+      // 按钮也就没有意义了，底部只留保存。弹窗里两者都要。
+      if (props.shell === 'tab') {
+        return h('div', { className: `${NS}-tab` },
+          body,
+          h('div', { className: `${NS}-tabActions` },
+            h(Button, {
+              variant: 'primary',
+              size: 'sm',
+              disabled: busy,
+              onClick: () => { void save() },
+            }, busy ? translate('saving') : translate('save')),
+          ),
+        )
+      }
+
+      return h(Modal, {
+        open: true,
+        onClose: cancel,
+        title: translate('panelTitle'),
+        closeLabel: translate('close'),
+        className: `${NS}-panel`,
+        footer: actionBar,
+      }, body)
     }
 
     /**
-     * 工具栏按钮。
-     *
-     * @param {object} props - 槽位运行时属性。
+     * 标签页 chip 的标题。
      * @returns {object} 元素。
      */
-    function WrapTrigger(props) {
-      const { useStore, actions } = props || {}
-      const active = typeof useStore === 'function' ? useStore(state => state.open) : false
-      return h(Button, {
-        variant: 'ghost',
-        size: 'sm',
-        'aria-haspopup': 'dialog',
-        'aria-expanded': active,
-        title: translate('buttonLabel'),
-        onClick: () => { if (actions) actions.open() },
-      }, translate('buttonLabel'))
+    function WrapTabTitle() {
+      return h('span', null, translate('buttonLabel'))
     }
 
     /**
-     * 面板宿主：订阅 store，闭合时不渲染。
-     * @param {object} props - 槽位运行时属性。
-     * @returns {object|null} 元素。
+     * 右侧栏里的标签页形态。
+     *
+     * 与弹窗共用 `WrapPanel` 的取数、校验、保存逻辑，只换外壳：标签页没有遮罩，
+     * 也就没有"关闭"这回事，底部只留保存。
+     * @param {object} props - 标签页运行时属性。
+     * @returns {object} 元素。
      */
-    function WrapPanelHost(props) {
-      const { useStore, actions } = props || {}
-      const open = typeof useStore === 'function' ? useStore(state => state.open) : false
-      if (!open) return null
-      return h(WrapPanel, {
-        ...props,
-        onRequestClose: () => { if (actions) actions.close() },
-      })
+    function WrapTab(props) {
+      return h(WrapPanel, { ...(props || {}), shell: 'tab' })
     }
 
     /**
@@ -626,26 +633,25 @@ window.__ModuleLoader__.load({
 
 .${NS}-footer { display: flex; gap: 8px; align-items: center; justify-content: flex-end; width: 100%; }
 .${NS}-footer button { white-space: nowrap; flex: 0 0 auto; }
-`
 
-    /**
-     * 面板开合的共享 store。
-     *
-     * 按钮与面板声明**同一个 handle、同一 scope**，渲染器按「handle × sessionId」共享
-     * 实例，所以按钮点开的正是面板要读的那一份。这是宿主对槽位间通信的正式约定；
-     * 在 `apply` 里用 `React.useState` 自己做一份不行——那是普通函数，hooks 会落在
-     * 渲染上下文之外。
-     * @returns {object} `defineStore` 的 handle。
-     */
-    function createStore() {
-      return defineStore({
-        init: () => ({ open: false }),
-        actions: {
-          open: draft => { draft.open = true },
-          close: draft => { draft.open = false },
-        },
-      })
-    }
+/* 右侧栏标签页形态：没有遮罩和固定标题栏，占满宿主给的高度并自己滚动。
+   用 flex:1 + min-height:0 而不是 height:100%——宿主的标签页容器没有确定高度时，
+   height:100% 会退化成内容高度，长表单就溢出到框外。 */
+.${NS}-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-sizing: border-box;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 16px 16px 8px;
+  overflow-y: auto;
+}
+/* 侧栏窄，列表不再限高（外框已经滚），展开的表单也就能整块读。 */
+.${NS}-tab .${NS}-list { max-height: none; flex: 0 0 auto; }
+/* 保存贴底：内容短时也别让它飘在中间。margin-top:auto 在列方向 flex 里推开上边距。 */
+.${NS}-tabActions { display: flex; justify-content: flex-end; gap: 8px; flex: 0 0 auto; margin-top: auto; padding: 8px 0 4px; }
+`
 
     /** 把样式挂到 document 上。 */
     function mountStyles() {
@@ -666,7 +672,7 @@ window.__ModuleLoader__.load({
     return {
       name,
       // 未声明的服务在 cordis 里读取会直接抛错。
-      inject: ['slots'],
+      inject: ['slots', 'sidebarRightTabs'],
       apply(ctx) {
         // HMR 会重跑 apply 而不先卸载旧实例：先拆掉上一份，避免槽位重复注册。
         try {
@@ -697,35 +703,38 @@ window.__ModuleLoader__.load({
 
         const t = makeT(pickLang())
         translate = t
-        // 一个 handle 供两个槽位共享：按钮点开的正是面板要读的那一份。
-        const store = createStore()
-
         own(() => mountStyles(), `${NS}: styles`)
-        // 注册的必须是**模块级组件**，文案作为 prop 传入：`t` 每次 `apply` 只造一份，
-        // 但组件若在注册处现造，每次渲染都会变成新类型。
-        own(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
-          name: 'conversation.input.left',
-          id: NS,
-          // 避开「结构化」的 31 与「硬邦邦」的 30，排在它们之后。
-          order: 40,
-          label: () => t('buttonLabel'),
-          store,
-        }, WrapTrigger)), `${NS}: trigger`)
-        own(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
-          name: 'conversation.input.dock',
-          id: `${NS}-panel`,
-          // 避开 20（DSH 自己的 QueueDock）与 21（结构化）：相等 order 的先后
-          // 取决于插件物化次序，不确定。
-          order: 22,
-          label: () => t('panelTitle'),
-          store,
-        }, WrapPanelHost)), `${NS}: panel`)
+
+        // 入口是右侧栏「开始」页的一张卡片：注册一个标签页类型，guide 条目就是那张卡。
+        // 只注册卡片刻画而不注册类型是不行的——卡片列表来自已注册类型，点击要能开一个页面。
+        own(() => ctx.sidebarRightTabs.register({
+          id: `${NS}-tabs`,
+          kind: TAB_KIND,
+          priority: 'extension',
+          title: () => t('panelTitle'),
+          guide: [{
+            id: 'edit',
+            order: 60,
+            title: () => t('buttonLabel'),
+            description: () => t('panelDesc'),
+          }],
+        }), `${NS}: tab type`)
+
+        // body 与 title 是标签页真正渲染的两处；组件必须是模块级常量，否则 React
+        // 每次渲染都当成新类型，卸载重挂整棵子树。
+        own(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab',
+          key: TAB_KIND,
+          locale: NS,
+        }, WrapTab)), `${NS}: tab body`)
+        own(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
+          name: 'sidebar.right.pane.tab.title',
+          key: TAB_KIND,
+          locale: NS,
+        }, WrapTabTitle)), `${NS}: tab title`)
 
         try {
-          console.info('[word-trigger-wraps] client loaded', {
-            leftEntries: typeof ctx.slots.entries === 'function' ? ctx.slots.entries('conversation.input.left').length : 'n/a',
-            dockEntries: typeof ctx.slots.entries === 'function' ? ctx.slots.entries('conversation.input.dock').length : 'n/a',
-          })
+          console.info('[word-trigger-wraps] client loaded')
         } catch {
           // 自检失败不影响功能。
         }
