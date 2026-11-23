@@ -153,7 +153,10 @@ node --import tsx/esm ../dsh-word-trigger-wraps/test/session.integration.test.mj
 WTW_CHROMIUM=<本机 chromium 可执行文件> node probe/render-check.mjs
 ```
 
-它会在临时目录留一批截图，并逐项打印通过/失败。
+它会在临时目录留一批截图，并逐项打印通过/失败。`WTW_LOCALE=en-US` 可换成英文环境跑一遍。
+
+界面语言按 `navigator.language` 判定：中文浏览器显示中文，其余显示英文。桌面版不给
+`<html>` 设 `lang`，所以不能只依赖那个属性。
 
 ## 结构
 

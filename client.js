@@ -96,10 +96,37 @@ window.__ModuleLoader__.load({
       },
     }
 
-    /** 取当前语言下的字典。 */
+    /**
+     * 取当前语言下的字典。
+     * @param {string} locale - 语言标记，如 `zh-CN`。
+     * @returns {Function} 按 key 取文案。
+     */
     function makeT(locale) {
       const table = DICT[String(locale || '').toLowerCase().startsWith('zh') ? 'zh' : 'en']
       return key => table[key] ?? key
+    }
+
+    /**
+     * 判定界面语言。
+     *
+     * 主依据是 `navigator.language`：桌面版不给 `<html>` 设 `lang`，早先只看那个属性，
+     * 中文环境下也落到英文分支。`lang` 只作为补充，读不到任何线索时默认中文。
+     * @returns {'zh'|'en'} 语言。
+     */
+    function pickLang() {
+      try {
+        const fromNavigator = typeof navigator !== 'undefined' && typeof navigator.language === 'string'
+          ? navigator.language
+          : ''
+        if (fromNavigator !== '') return fromNavigator.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+        const fromDocument = typeof document !== 'undefined' ? document.documentElement?.lang : ''
+        if (typeof fromDocument === 'string' && fromDocument !== '') {
+          return fromDocument.toLowerCase().startsWith('zh') ? 'zh' : 'en'
+        }
+        return 'zh'
+      } catch {
+        return 'zh'
+      }
     }
 
     /** 一条空规则。 */
@@ -499,8 +526,7 @@ window.__ModuleLoader__.load({
           }
         }
 
-        const locale = typeof document !== 'undefined' ? document.documentElement?.lang : ''
-        const t = makeT(locale)
+        const t = makeT(pickLang())
         // 一个 handle 供两个槽位共享：按钮点开的正是面板要读的那一份。
         const store = createStore()
 
@@ -533,7 +559,7 @@ window.__ModuleLoader__.load({
         }
       },
       get __internals() {
-        return { DICT, CSS, LIST_ROUTE, SAVE_ROUTE, blankEntry, localProblems, normalize, makeT }
+        return { DICT, CSS, LIST_ROUTE, SAVE_ROUTE, blankEntry, localProblems, normalize, makeT, pickLang }
       },
     }
   },

@@ -214,3 +214,60 @@ test('底栏按钮不折行，取消能真正关闭面板', async () => {
   assert.ok(!/text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 40%/.test(internals.CSS), '路径不该被截断')
   assert.match(internals.CSS, /-path \{[^}]*overflow-wrap: anywhere/)
 })
+
+/**
+ * 语言判定。
+ *
+ * 锁的是真实故障：桌面版不给 `<html>` 设 lang，只看那个属性会让中文界面变英文。
+ */
+test('pickLang 优先按浏览器语言判定', async () => {
+  const keys = ['navigator', 'document']
+  const saved = {}
+  for (const key of keys) saved[key] = Object.getOwnPropertyDescriptor(globalThis, key)
+  const restore = () => {
+    for (const key of keys) {
+      if (saved[key] === undefined) delete globalThis[key]
+      else Object.defineProperty(globalThis, key, saved[key])
+    }
+  }
+  try {
+    const bucket = []
+    globalThis.document = { documentElement: { lang: '' }, getElementById: () => null }
+    globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
+    await import(`../client.js?v=${Math.random()}`)
+    const internals = bucket[0].factory(id => {
+      if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'M', Button: 'B', Input: 'I' }
+      if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
+      throw new Error(`unexpected require: ${id}`)
+    }).__internals
+
+    // Node 24 的 navigator 是只读 getter，直接赋值会抛 TypeError，得用 defineProperty。
+    const setNavigator = value => {
+      Object.defineProperty(globalThis, 'navigator', { value, configurable: true, writable: true })
+    }
+
+    // 中文浏览器 + <html> 没有 lang → 必须是中文。
+    setNavigator({ language: 'zh-CN' })
+    globalThis.document = { documentElement: { lang: '' } }
+    assert.equal(internals.pickLang(), 'zh', '中文浏览器不该被 <html lang> 的缺失带偏')
+    assert.equal(internals.makeT(internals.pickLang())('save'), '保存')
+
+    // 英文浏览器 → 英文。
+    setNavigator({ language: 'en-US' })
+    assert.equal(internals.pickLang(), 'en')
+
+    // 没有 navigator 时退回 <html lang>（删除后 pickLang 的 typeof 检查会看下一个线索）。
+    Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true })
+    globalThis.document = { documentElement: { lang: 'zh-CN' } }
+    assert.equal(internals.pickLang(), 'zh')
+    globalThis.document = { documentElement: { lang: 'en' } }
+    assert.equal(internals.pickLang(), 'en')
+
+    // 什么线索都没有时默认中文。
+    globalThis.document = { documentElement: { lang: '' } }
+    assert.equal(internals.pickLang(), 'zh')
+  } finally {
+    restore()
+  }
+})

@@ -52,7 +52,7 @@ mkdirSync(OUT, { recursive: true })
 const clientSource = readFileSync(join(ROOT, 'client.js'), 'utf8')
 
 const harness = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html><head><meta charset="utf-8">
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; background: #1b1b1f; color: #e8e8ea; }
   #root { padding: 16px; }
@@ -208,7 +208,12 @@ const browser = await chromium.launch({
   headless: true,
   ...(process.env.WTW_CHROMIUM === undefined ? {} : { executablePath: process.env.WTW_CHROMIUM }),
 })
-const page = await browser.newPage({ viewport: { width: 1100, height: 900 } })
+// 桌面版中文环境下 `<html>` 没有 lang，所以这里刻意不设 lang，只给浏览器语言，
+// 复现真实条件。
+const page = await browser.newPage({
+  viewport: { width: 1100, height: 900 },
+  locale: process.env.WTW_LOCALE ?? 'zh-CN',
+})
 
 const problems = []
 const note = m => { problems.push(m); console.log('  ✗', m) }
@@ -233,8 +238,15 @@ else pass('输入框工具栏槽位已注册')
 if (!regs.includes('conversation.input.dock')) note('面板槽位未注册')
 else pass('面板槽位已注册')
 
-// 2. 按钮真的渲染出来
-const trigger = page.getByRole('button', { name: '包裹词表' })
+// 2. 语言：中文浏览器 + <html> 无 lang 时应渲染中文，而不是英文
+const rendered = await page.locator('.wtw-hostbar button').first().innerText().catch(() => '')
+const expectZh = (process.env.WTW_LOCALE ?? 'zh-CN').startsWith('zh')
+if (expectZh && rendered !== '包裹词表') note(`应为中文，实际渲染: ${JSON.stringify(rendered)}`)
+else if (!expectZh && rendered !== 'Wrap rules') note(`应为英文，实际渲染: ${JSON.stringify(rendered)}`)
+else pass(`语言正确: ${rendered}`)
+
+// 3. 按钮真的渲染出来
+const trigger = page.getByRole('button', { name: rendered })
 if (await trigger.count() === 0) {
   note('工具栏没有渲染出「包裹词表」按钮')
   await page.screenshot({ path: `${OUT}/r01-no-trigger.png` })
@@ -255,14 +267,19 @@ await page.screenshot({ path: `${OUT}/r02-empty.png` })
 if (await page.locator('.wtw-empty').count() > 0) pass('显示空态提示')
 else note('没有空态提示')
 
+// 后续断言按当前语言取文案：英文环境下按钮名不同。
+const L = expectZh
+  ? { add: '新增规则', cancel: '取消', save: '保存', done: '完成', remove: '删除', edit: '编辑' }
+  : { add: 'Add rule', cancel: 'Cancel', save: 'Save', done: 'Done', remove: 'Remove', edit: 'Edit' }
+
 // 5. 三个按钮齐全
-for (const label of ['新增规则', '取消', '保存']) {
+for (const label of [L.add, L.cancel, L.save]) {
   if (await page.getByRole('button', { name: label }).count() === 0) note(`底栏缺少「${label}」`)
   else pass(`底栏有「${label}」`)
 }
 
 // 6. 新增
-await page.getByRole('button', { name: '新增规则' }).click()
+await page.getByRole('button', { name: L.add }).click()
 await page.waitForTimeout(500)
 if (await page.locator('.wtw-card').count() === 0) note('点「新增规则」没有出现卡片')
 else pass('新增规则出现卡片')
@@ -279,20 +296,20 @@ else {
 }
 
 // 8. 展开态有完成/删除
-for (const label of ['完成', '删除']) {
+for (const label of [L.done, L.remove]) {
   if (await page.getByRole('button', { name: label }).count() === 0) note(`展开态缺少「${label}」`)
   else pass(`展开态有「${label}」`)
 }
 
 // 9. 折叠 → 有编辑
-await page.getByRole('button', { name: '完成' }).first().click()
+await page.getByRole('button', { name: L.done }).first().click()
 await page.waitForTimeout(400)
-if (await page.getByRole('button', { name: '编辑' }).count() === 0) note('折叠后缺少「编辑」')
+if (await page.getByRole('button', { name: L.edit }).count() === 0) note('折叠后缺少「编辑」')
 else pass('折叠后有「编辑」')
 await page.screenshot({ path: `${OUT}/r04-collapsed.png` })
 
 // 10. 编辑 → 再展开
-await page.getByRole('button', { name: '编辑' }).first().click()
+await page.getByRole('button', { name: L.edit }).first().click()
 await page.waitForTimeout(400)
 if (await page.locator('.wtw-textarea').count() < 2) note('点「编辑」没展开')
 else pass('点「编辑」能展开')
@@ -314,17 +331,17 @@ await page.locator('.wtw-textarea').nth(1).fill('请按结构回答：\n<user>{{
 await page.waitForTimeout(200)
 
 // 13. 删除
-await page.getByRole('button', { name: '完成' }).first().click()
+await page.getByRole('button', { name: L.done }).first().click()
 await page.waitForTimeout(300)
 const beforeDelete = await page.locator('.wtw-card').count()
-await page.getByRole('button', { name: '删除' }).first().click()
+await page.getByRole('button', { name: L.remove }).first().click()
 await page.waitForTimeout(400)
 const afterDelete = await page.locator('.wtw-card').count()
 if (afterDelete >= beforeDelete) note(`删除无效: ${beforeDelete} → ${afterDelete}`)
 else pass(`删除生效: ${beforeDelete} → ${afterDelete}`)
 
 // 14. 取消关闭
-await page.getByRole('button', { name: '取消' }).click()
+await page.getByRole('button', { name: L.cancel }).click()
 await page.waitForTimeout(500)
 if (await page.getByRole('dialog').count() > 0) note('点「取消」面板没关闭')
 else pass('点「取消」能关闭')
