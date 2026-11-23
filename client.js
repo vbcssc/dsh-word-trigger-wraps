@@ -58,6 +58,12 @@ window.__ModuleLoader__.load({
         saveFailed: '保存失败',
         placeholderMissing: '模板缺少 {{input}}，用户原话会被丢弃',
         directory: '保存目录',
+        cancel: '取消',
+        edit: '编辑',
+        done: '完成',
+        collapsedHint: (n) => `${n} 个词`,
+        removeConfirm: '再点一次删除',
+        unsaved: '有未保存的修改',
       },
       en: {
         buttonLabel: 'Wrap rules',
@@ -81,6 +87,12 @@ window.__ModuleLoader__.load({
         saveFailed: 'Failed to save',
         placeholderMissing: 'Template lacks {{input}}; the user text would be dropped',
         directory: 'Saved to',
+        cancel: 'Cancel',
+        edit: 'Edit',
+        done: 'Done',
+        collapsedHint: (n) => `${n} term${n === 1 ? '' : 's'}`,
+        removeConfirm: 'Click again to delete',
+        unsaved: 'Unsaved changes',
       },
     }
 
@@ -142,10 +154,35 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 面板里的单条规则编辑器。 */
-    function EntryCard({ entry, index, t, onChange, onRemove }) {
+    /**
+     * 面板里的单条规则。
+     *
+     * 两种形态：折叠成一行摘要（默认），或展开成编辑表单。规则一多，全部展开会把面板
+     * 撑成一屏堆叠的表单，看不出有几条、哪条是哪条，所以默认折叠。
+     * @param {object} props - 槽位运行时传入的组件属性。
+     * @returns {object|null} 元素。
+     */
+    function EntryCard({ entry, index, t, expanded, onChange, onRemove, onToggle }) {
       const problems = localProblems(entry)
       const set = patch => onChange(index, { ...entry, ...patch })
+
+      if (!expanded) {
+        const terms = entry.match.filter(term => term.trim() !== '')
+        return h('div', { className: `${NS}-card ${NS}-collapsed` },
+          h('div', { className: `${NS}-row` },
+            h('span', { className: `${NS}-id` }, entry.id),
+            h('span', { className: `${NS}-terms` }, terms.join(' / ') || t('matchLabel')),
+            h('span', { className: `${NS}-spacer` }),
+            h('span', { className: `${NS}-hint` }, t('collapsedHint')(terms.length)),
+            h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, t('edit')),
+            h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, t('remove')),
+          ),
+          problems.length > 0
+            ? h('p', { className: `${NS}-warn` }, problems.includes('template') ? t('placeholderMissing') : t('unsaved'))
+            : null,
+        )
+      }
+
       return h('div', { className: `${NS}-card` },
         h('div', { className: `${NS}-row` },
           h('label', { className: `${NS}-field` },
@@ -163,16 +200,14 @@ window.__ModuleLoader__.load({
               onChange: event => set({ priority: Number(event.target.value) }),
             }),
           ),
-          h(Button, {
-            variant: 'ghost',
-            size: 'sm',
-            onClick: () => onRemove(index),
-          }, t('remove')),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, t('done')),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, t('remove')),
         ),
         h('label', { className: `${NS}-field` },
           h('span', { className: `${NS}-label` }, t('matchLabel')),
           h('textarea', {
-            className: `${NS}-textarea ${NS}-short`,
+            className: `${NS}-textarea ${NS}-terms-input`,
+            rows: 3,
             value: entry.match.join('\n'),
             onChange: event => set({ match: event.target.value.split('\n') }),
           }),
@@ -181,7 +216,7 @@ window.__ModuleLoader__.load({
           h('span', { className: `${NS}-label` }, t('templateLabel')),
           h('textarea', {
             className: `${NS}-textarea`,
-            rows: 8,
+            rows: 6,
             value: entry.template,
             onChange: event => set({ template: event.target.value }),
           }),
@@ -212,6 +247,8 @@ window.__ModuleLoader__.load({
         if (sessionId === undefined) return null
         const [phase, setPhase] = React.useState('loading')
         const [entries, setEntries] = React.useState([])
+        /** 展开中的规则下标集合。新增的自动展开。 */
+        const [expanded, setExpanded] = React.useState({})
         const [message, setMessage] = React.useState('')
         const [directory, setDirectory] = React.useState('')
 
@@ -221,6 +258,7 @@ window.__ModuleLoader__.load({
             const body = await loadEntries(sessionId)
             setEntries(body.entries ?? [])
             setDirectory(body.directory ?? '')
+            setExpanded({})
             setMessage('')
             setPhase('ready')
           } catch (error) {
@@ -232,14 +270,48 @@ window.__ModuleLoader__.load({
         React.useEffect(() => { void reload() }, [reload])
 
         const busy = phase === 'saving'
+
+        const update = (next) => {
+          setEntries(next)
+        }
+
+        const change = (at, value) => update(entries.map((item, i) => (i === at ? value : item)))
+        const remove = (at) => {
+          update(entries.filter((_item, i) => i !== at))
+          // 下标会整体前移，展开集合一律清空，避免展开错行。
+          setExpanded({})
+        }
+        const toggle = (at) => setExpanded(current => {
+          const next = { ...current }
+          if (next[at] === true) delete next[at]
+          else next[at] = true
+          return next
+        })
+        const add = () => {
+          const index = entries.length
+          update([...entries, blankEntry(index + 1)])
+          setExpanded(current => ({ ...current, [index]: true }))
+        }
+
+        /**
+         * 取消：丢弃未保存的改动并关闭。
+         *
+         * 直接关闭、不再 reload：用户点「取消」就是要退出，重新拉一遍数据只会让面板
+         * 留在原地、改动却悄悄消失，看起来像按钮没反应。
+         */
+        const cancel = () => {
+          if (busy) return
+          if (typeof onRequestClose === 'function') onRequestClose()
+        }
+
         const save = async () => {
           setPhase('saving')
           setMessage('')
           try {
             await saveEntries(sessionId, entries.map(normalize))
-            setMessage(t('saved'))
             setPhase('ready')
             await reload()
+            setMessage(t('saved'))
           } catch (error) {
             setMessage(`${t('saveFailed')}：${String(error.message ?? error)}`)
             setPhase('ready')
@@ -248,21 +320,17 @@ window.__ModuleLoader__.load({
 
         return h(Modal, {
           open: true,
-          onClose: () => { if (!busy && typeof onRequestClose === 'function') onRequestClose() },
+          onClose: cancel,
           title: t('panelTitle'),
           closeLabel: t('close'),
           description: t('panelDesc'),
           className: `${NS}-panel`,
           contentClassName: `${NS}-panelContent`,
           footer: h('div', { className: `${NS}-footer` },
-            directory !== '' ? h('span', { className: `${NS}-path` }, `${t('directory')}: ${directory}`) : null,
             message !== '' ? h('span', { className: `${NS}-note` }, message) : null,
             h('span', { className: `${NS}-spacer` }),
-            h(Button, {
-              variant: 'ghost',
-              size: 'sm',
-              onClick: () => setEntries(list => [...list, blankEntry(list.length + 1)]),
-            }, t('add')),
+            h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, t('add')),
+            h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: cancel }, t('cancel')),
             h(Button, {
               variant: 'primary',
               size: 'sm',
@@ -271,15 +339,22 @@ window.__ModuleLoader__.load({
             }, busy ? t('saving') : t('save')),
           ),
         },
+          // 路径单独一行并允许换行：底部栏放不下中文长路径，截断后看不出保存到哪，
+          // 而"存错目录"正是这个面板最该避免的误会。
+          directory !== ''
+            ? h('p', { className: `${NS}-path` }, `${t('directory')}: ${directory}`)
+            : null,
           entries.length === 0
             ? h('p', { className: `${NS}-empty` }, t('empty'))
             : entries.map((entry, index) => h(EntryCard, {
-              key: index,
+              key: `${entry.id}-${index}`,
               entry,
               index,
               t,
-              onChange: (at, next) => setEntries(list => list.map((item, i) => (i === at ? next : item))),
-              onRemove: at => setEntries(list => list.filter((_item, i) => i !== at)),
+              expanded: expanded[index] === true,
+              onChange: change,
+              onRemove: remove,
+              onToggle: toggle,
             })),
         )
       }
@@ -328,20 +403,33 @@ window.__ModuleLoader__.load({
     /** 样式。 */
     const CSS = `
 .${NS}-panel { width: min(760px, 92vw); }
-.${NS}-panelContent { display: flex; flex-direction: column; gap: 12px; max-height: 62vh; overflow: auto; }
-.${NS}-card { display: flex; flex-direction: column; gap: 8px; padding: 12px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.12)); border-radius: 10px; }
-.${NS}-row { display: flex; gap: 8px; align-items: flex-end; flex-wrap: wrap; }
-.${NS}-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 200px; min-width: 0; }
+.${NS}-panelContent { display: flex; flex-direction: column; gap: 10px; max-height: 62vh; overflow: auto; }
+.${NS}-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.12)); border-radius: 10px; }
+.${NS}-collapsed { gap: 4px; }
+.${NS}-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.${NS}-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+/* 只写横向伸缩。早先这里写的是 \`flex: 1 1 200px\`——在列方向的容器里，
+   flex-basis 就是**高度**，于是每个输入框被钉到 200px 高，一屏只放得下一条规则。 */
+.${NS}-card > .${NS}-field { flex: 0 0 auto; }
+.${NS}-row > .${NS}-field { flex: 1 1 200px; }
 .${NS}-narrow { flex: 0 0 140px; }
 .${NS}-label { font-size: 12px; opacity: .72; }
-.${NS}-textarea, .${NS}-select { width: 100%; box-sizing: border-box; font: inherit; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.14)); background: var(--dsw-alias-bg, transparent); color: inherit; resize: vertical; }
-.${NS}-short { min-height: 64px; }
+.${NS}-id { font-family: ui-monospace, monospace; font-size: 13px; }
+.${NS}-terms { font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
+.${NS}-hint { font-size: 12px; opacity: .55; }
+.${NS}-textarea, .${NS}-select { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.14)); background: var(--dsw-alias-bg, transparent); color: inherit; resize: vertical; }
+.${NS}-terms-input { min-height: 60px; }
 .${NS}-empty { opacity: .7; margin: 0; }
 .${NS}-warn { color: var(--dsw-alias-danger, #c0392b); font-size: 12px; margin: 0; }
+/* 路径占满一行、按字符断行、可选中复制。早先用 max-width: 40% + ellipsis，
+   中文长路径被截成 "D:\\docker_and_big_models\\开源仓…"，看不出实际保存到哪。 */
+.${NS}-path { font-size: 12px; opacity: .6; font-family: ui-monospace, monospace; margin: 0; overflow-wrap: anywhere; word-break: break-all; user-select: text; }
 .${NS}-note { font-size: 12px; opacity: .8; }
-.${NS}-path { font-size: 12px; opacity: .6; font-family: ui-monospace, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
-.${NS}-footer { display: flex; gap: 8px; align-items: center; width: 100%; }
-.${NS}-spacer { flex: 1 1 auto; }
+.${NS}-footer { display: flex; gap: 8px; align-items: center; width: 100%; flex-wrap: nowrap; }
+/* 按钮文字不许折行：底栏挤窄时「新增规则」会折成两行、「取消/保存」各占一列，
+   看起来像竖排按钮。 */
+.${NS}-footer button { white-space: nowrap; flex: 0 0 auto; }
+.${NS}-spacer { flex: 1 1 auto; min-width: 0; }
 `
 
     /**
@@ -392,8 +480,14 @@ window.__ModuleLoader__.load({
         }
         const disposers = []
         const own = (fn, label) => {
-          const dispose = ctx.effect(fn, label)
-          if (typeof dispose === 'function') disposers.push(dispose)
+          // `ctx.effect` 会立即执行 fn；抛错时 disposer 拿不到，槽位就没注册上。
+          // 把错误打出来，否则表现为"插件加载了但按钮没有"，无从查起。
+          try {
+            const dispose = ctx.effect(fn, label)
+            if (typeof dispose === 'function') disposers.push(dispose)
+          } catch (error) {
+            console.error(`[word-trigger-wraps] ${label} failed: ${String(error?.stack ?? error?.message ?? error)}`)
+          }
         }
         window.__WTW_DISPOSE__ = () => {
           for (const dispose of disposers.splice(0)) {

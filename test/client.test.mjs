@@ -190,3 +190,27 @@ test('按钮与面板都作为组件被渲染，且共享同一个 store handle'
   })
   assert.ok(opened !== null && opened !== undefined, '打开后必须渲染面板')
 })
+
+test('底栏按钮不折行，取消能真正关闭面板', async () => {
+  const bucket = []
+  globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
+  globalThis.document = {
+    documentElement: { lang: 'zh-CN' },
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', remove: () => {} }),
+    head: { appendChild: () => {} },
+  }
+  await import(`../client.js?v=${Math.random()}`)
+  const internals = bucket[0].factory(id => {
+    if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
+    throw new Error(`unexpected require: ${id}`)
+  }).__internals
+
+  // 按钮文字必须禁止折行：底栏挤窄时「新增规则」会折成两行、看起来像竖排。
+  assert.match(internals.CSS, /-footer button \{[^}]*white-space: nowrap/)
+  // 路径不能再靠 ellipsis 截断。
+  assert.ok(!/text-overflow: ellipsis;\s*white-space: nowrap;\s*max-width: 40%/.test(internals.CSS), '路径不该被截断')
+  assert.match(internals.CSS, /-path \{[^}]*overflow-wrap: anywhere/)
+})

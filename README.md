@@ -45,9 +45,10 @@ rules:
 
 输入框工具栏左侧有一个「包裹词表」按钮，点开就是编辑面板：
 
-- 每条规则一栏：id、触发词语（每行一个）、模板、匹配位置、优先级。
-- 「新增规则」加一条，条目内的「删除」移除一条，「保存」写回磁盘。
-- 面板底部显示当前保存目录，保存后立刻生效（下一条消息就按新词表判定）。
+- 规则默认折叠成一行摘要（id + 词语），点「编辑」展开表单，点「完成」收起。规则多了才不会堆成一屏表单。
+- 展开后每条有 id、触发词语（每行一个）、模板、匹配位置、优先级。
+- 「新增规则」加一条并自动展开；「删除」移除一条；「保存」写回磁盘；「取消」丢弃未保存的改动并关闭。
+- 保存目录显示在面板顶部，整行可选中复制——中文长路径若被截断，就看不出到底存到哪。
 - 模板缺 `{{input}}` 时面板当场标红，保存会被拒绝——这类错误不该等到加载时才报。
 
 面板只写 `<项目根>/.dsh/word-trigger-wraps/panel.yaml` 一个文件。你手写的其他 `*.yaml`
@@ -145,6 +146,15 @@ node --import tsx/esm ../dsh-word-trigger-wraps/test/session.integration.test.mj
 
 在其他目录下它会自动跳过。
 
+浏览器端渲染验证（真实 Chromium + 真实 React，检查槽位注册、按钮、三个按钮的交互、输入框高度与路径显示）：
+
+```sh
+# playwright 与 React 借用 harness 的 apps/web/node_modules，不拉进本包依赖
+WTW_CHROMIUM=<本机 chromium 可执行文件> node probe/render-check.mjs
+```
+
+它会在临时目录留一批截图，并逐项打印通过/失败。
+
 ## 结构
 
 | 文件 | 职责 |
@@ -157,4 +167,5 @@ node --import tsx/esm ../dsh-word-trigger-wraps/test/session.integration.test.mj
 | `lib/editor.js` | 面板条目的校验与 YAML 渲染（纯函数） |
 | `lib/routes.js` | 两条同源路由：读写 `panel.yaml` |
 | `client.js` | 浏览器半边：工具栏按钮与编辑面板 |
+| `probe/render-check.mjs` | 真实浏览器渲染验证（非测试依赖） |
 | `lib/message.js` | 消息构造与 summary 边界（本地最小实现） |

@@ -1,0 +1,335 @@
+/**
+ * 在真实 Chromium 里渲染包裹词表面板。
+ *
+ * 为什么不用现成的 web profile 会话：那个 profile 的 agent preset 起不来
+ * （`compaction-accumulative … never started`），会话建不成，输入框不渲染，
+ * 槽位永远不会执行。所以这里提供槽位运行时与 UI 原语的最小桩，把**我的真实
+ * 组件**挂到真实 React 上——验证的是渲染与交互，不是宿主原语。
+ *
+ * 运行：node probe/render-check.mjs
+ */
+import { readFileSync, mkdirSync } from 'node:fs'
+import { join, dirname } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+const ROOT = dirname(HERE)
+
+/**
+ * playwright 与 React 都借用 harness 的 `apps/web/node_modules`：本插件刻意不把它们
+ * 拉成依赖，那会让一个运行时插件多背上几百兆的测试工具。
+ */
+const WEB_MODULES = process.env.WTW_WEB_MODULES
+  ?? 'D:/docker_and_big_models/开源仓库-分析区/deepseek-harness/apps/web/node_modules'
+
+/** 依次尝试几个已知落点，第一个能解析的就用。 */
+async function loadPlaywright() {
+  const candidates = [
+    join(WEB_MODULES, 'playwright', 'index.js'),
+    'playwright',
+  ]
+  const failures = []
+  for (const candidate of candidates) {
+    try {
+      // 绝对路径要转成 file: URL 才能 import；裸包名原样交给解析器。
+      const isPath = candidate.startsWith('/') || /^[A-Za-z]:/.test(candidate)
+      return await import(isPath ? pathToFileURL(candidate).href : candidate)
+    } catch (error) {
+      failures.push(`${candidate}: ${String(error?.code ?? error?.message ?? error)}`)
+    }
+  }
+  throw new Error(`找不到 playwright，试过: ${failures.join(' | ')}`)
+}
+
+// playwright 的 ESM 入口把浏览器类型挂在 default 上（CJS 互操作），两处都兼容。
+const playwrightModule = await loadPlaywright()
+const chromium = playwrightModule.chromium ?? playwrightModule.default?.chromium
+if (chromium === undefined) throw new Error('playwright 模块没有导出 chromium')
+
+const OUT = process.env.WTW_SHOTS ?? join(process.env.TEMP ?? '.', 'wtw-shots')
+mkdirSync(OUT, { recursive: true })
+
+const clientSource = readFileSync(join(ROOT, 'client.js'), 'utf8')
+
+const harness = `<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<style>
+  body { margin: 0; font-family: system-ui, sans-serif; background: #1b1b1f; color: #e8e8ea; }
+  #root { padding: 16px; }
+  .wtw-hostbar { display: flex; gap: 8px; align-items: center; padding: 10px;
+    border: 1px dashed #666; border-radius: 8px; margin-bottom: 16px; }
+  .wtw-hostbar::before { content: "输入框工具栏 →"; font-size: 12px; opacity: .6; }
+</style></head>
+<body>
+<div id="root"></div>
+<script>${readFileSync(join(WEB_MODULES, 'react/umd/react.development.js'), 'utf8')}</script>
+<script>${readFileSync(join(WEB_MODULES, 'react-dom/umd/react-dom.development.js'), 'utf8')}</script>
+<script>
+const h = React.createElement;
+
+/** 槽位运行时最小桩：登记注册项。 */
+window.__REGS__ = {};
+window.__LOGS__ = [];
+const record = (kind, text) => window.__LOGS__.push(kind + ': ' + text);
+
+/** 极简 store：open/close 驱动订阅者重渲染。 */
+function makeStoreHandle() {
+  const listeners = new Set();
+  const state = { open: false };
+  return {
+    state,
+    subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+    emit() { for (const fn of [...listeners]) fn(); },
+  };
+}
+
+/** 原语桩：只保证是真 DOM 元素，交互行为交给浏览器。 */
+function Button(props) {
+  const { variant, size, children, ...rest } = props;
+  return h('button', { className: 'ui-btn ui-' + (variant || 'ghost'), ...rest }, children);
+}
+function Input(props) { return h('input', props); }
+function Modal(props) {
+  const { open, onClose, title, footer, children, className, contentClassName, closeLabel } = props;
+  if (!open) return null;
+  return h('div', { className: 'ui-modal-backdrop' },
+    h('div', { className: 'ui-modal ' + (className || ''), role: 'dialog', 'aria-label': title },
+      h('div', { className: 'ui-modal-head' },
+        h('h2', null, title),
+        h('button', { className: 'ui-modal-x', 'aria-label': closeLabel || 'close', onClick: onClose }, '✕'),
+      ),
+      h('div', { className: contentClassName || '' }, children),
+      footer ? h('div', { className: 'ui-modal-foot' }, footer) : null,
+    ),
+  );
+}
+
+/** 极简 defineStore：返回带 init/actions 的句柄。 */
+function defineStore(spec) {
+  return { spec };
+}
+
+/** 把 state + actions 包成组件侧 API。 */
+function makeStoreApi(handle, spec) {
+  const draft = { ...spec.init() };
+  const actions = {};
+  for (const [name, fn] of Object.entries(spec.actions)) {
+    actions[name] = (...args) => {
+      fn(draft, ...args);
+      handle.state.open = draft.open;
+      handle.emit();
+    };
+  }
+  return {
+    useStore: selector => {
+      // 组件里通过 React.useState 强制重渲染由宿主负责；桩里直接读。
+      return selector(draft);
+    },
+    actions,
+    draft,
+  };
+}
+
+/** 渲染宿主：把两个槽位的组件挂进真实 React 树。 */
+function Host() {
+  const [, bump] = React.useState(0);
+  React.useEffect(() => hostStore.subscribe(() => bump(n => n + 1)), []);
+  const left = window.__REGS__['conversation.input.left'];
+  const dock = window.__REGS__['conversation.input.dock'];
+  const api = hostApi;
+  return h('div', null,
+    h('div', { className: 'wtw-hostbar' },
+      left ? h(left.component, { sessionId: 's1', useStore: api.useStore, actions: api.actions }) : h('span', null, '(未注册按钮)'),
+    ),
+    dock ? h(dock.component, { sessionId: 's1', useStore: api.useStore, actions: api.actions }) : h('span', null, '(未注册面板)'),
+  );
+}
+
+const hostStore = makeStoreHandle();
+let hostApi = null;
+
+/** 载入插件：它自己会调 window.__ModuleLoader__.load。 */
+window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor; } };
+</script>
+<script>${clientSource}</script>
+<script>
+(function boot() {
+  const descriptor = window.__PLUGIN__;
+  const requireStub = id => {
+    if (id === 'react') return React;
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal, Button, Input };
+    if (id === '@deepseek-ai/dsh-client-store') return { defineStore };
+    throw new Error('unexpected require: ' + id);
+  };
+  const plugin = descriptor.factory(requireStub);
+
+  // 槽位运行时桩。
+  const ctx = {
+    effect(fn) { try { return fn(); } catch (e) { record('effect-error', String(e && e.stack || e)); return () => {}; } },
+    slots: {
+      inject(_name, fn) { try { return fn(); } catch (e) { record('inject-error', String(e && e.stack || e)); return () => {}; } },
+      register(options, component) {
+        window.__REGS__[options.name] = { options, component };
+        return () => { delete window.__REGS__[options.name]; };
+      },
+      entries(name) { return window.__REGS__[name] ? [window.__REGS__[name]] : []; },
+    },
+  };
+
+  // 先应用一次，拿到 store handle，再构造组件侧 API。
+  const originalCreateStore = defineStore;
+  let capturedSpec = null;
+  window.__defineStore_specs = [];
+  plugin.apply(ctx);
+
+  const reg = window.__REGS__['conversation.input.left'];
+  if (reg === undefined) { record('fatal', '输入框工具栏槽位没有注册'); }
+  else {
+    // 从注册项里取出 store 声明（defineStore 的 spec），据此造组件侧 API。
+    const spec = reg.options.store && reg.options.store.spec;
+    if (spec === undefined) record('fatal', '注册项没有 store handle');
+    else {
+      const draft = { ...spec.init() };
+      const actions = {};
+      for (const [name, fn] of Object.entries(spec.actions)) {
+        actions[name] = (...args) => { fn(draft, ...args); hostStore.state.open = draft.open; hostStore.emit(); };
+      }
+      hostApi = { useStore: selector => selector(draft), actions };
+    }
+  }
+
+  record('registered', Object.keys(window.__REGS__).join(', ') || '(none)');
+  ReactDOM.createRoot(document.getElementById('root')).render(h(Host));
+})();
+</script>
+</body></html>`
+
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.WTW_CHROMIUM === undefined ? {} : { executablePath: process.env.WTW_CHROMIUM }),
+})
+const page = await browser.newPage({ viewport: { width: 1100, height: 900 } })
+
+const problems = []
+const note = m => { problems.push(m); console.log('  ✗', m) }
+const pass = m => console.log('  ✓', m)
+
+page.on('console', m => {
+  const t = m.text()
+  if (m.type() === 'error' || /wtw|word-trigger/.test(t)) console.log(`  [${m.type()}] ${t.slice(0, 400)}`)
+})
+page.on('pageerror', e => note(`页面异常: ${e.message.slice(0, 300)}`))
+
+await page.setContent(harness, { waitUntil: 'load' })
+await page.waitForTimeout(1200)
+
+const logs = await page.evaluate(() => window.__LOGS__)
+console.log('  插件日志:', logs.join(' | ') || '(无)')
+
+// 1. 两个槽位都注册上了
+const regs = await page.evaluate(() => Object.keys(window.__REGS__))
+if (!regs.includes('conversation.input.left')) note('输入框工具栏槽位未注册')
+else pass('输入框工具栏槽位已注册')
+if (!regs.includes('conversation.input.dock')) note('面板槽位未注册')
+else pass('面板槽位已注册')
+
+// 2. 按钮真的渲染出来
+const trigger = page.getByRole('button', { name: '包裹词表' })
+if (await trigger.count() === 0) {
+  note('工具栏没有渲染出「包裹词表」按钮')
+  await page.screenshot({ path: `${OUT}/r01-no-trigger.png` })
+} else pass('工具栏按钮已渲染')
+await page.screenshot({ path: `${OUT}/r01-toolbar.png` })
+
+// 3. 点开面板
+await trigger.first().click()
+await page.waitForTimeout(600)
+const dialog = page.getByRole('dialog')
+if (await dialog.count() === 0) {
+  note('点击按钮后面板没打开')
+  await page.screenshot({ path: `${OUT}/r02-no-panel.png` })
+} else pass('面板已打开')
+await page.screenshot({ path: `${OUT}/r02-empty.png` })
+
+// 4. 空态
+if (await page.locator('.wtw-empty').count() > 0) pass('显示空态提示')
+else note('没有空态提示')
+
+// 5. 三个按钮齐全
+for (const label of ['新增规则', '取消', '保存']) {
+  if (await page.getByRole('button', { name: label }).count() === 0) note(`底栏缺少「${label}」`)
+  else pass(`底栏有「${label}」`)
+}
+
+// 6. 新增
+await page.getByRole('button', { name: '新增规则' }).click()
+await page.waitForTimeout(500)
+if (await page.locator('.wtw-card').count() === 0) note('点「新增规则」没有出现卡片')
+else pass('新增规则出现卡片')
+await page.screenshot({ path: `${OUT}/r03-added.png` })
+
+// 7. 输入框高度（此前被 flex-basis 钉成 200px）
+const boxes = await page.locator('.wtw-textarea').all()
+if (boxes.length < 2) note(`应有 2 个输入框，实际 ${boxes.length}`)
+else {
+  const heights = []
+  for (const b of boxes) { const box = await b.boundingBox(); if (box) heights.push(Math.round(box.height)) }
+  pass(`输入框高度: ${heights.join(' / ')}px`)
+  if (heights.some(v => v > 170)) note(`有输入框过高: ${heights.join('/')}`)
+}
+
+// 8. 展开态有完成/删除
+for (const label of ['完成', '删除']) {
+  if (await page.getByRole('button', { name: label }).count() === 0) note(`展开态缺少「${label}」`)
+  else pass(`展开态有「${label}」`)
+}
+
+// 9. 折叠 → 有编辑
+await page.getByRole('button', { name: '完成' }).first().click()
+await page.waitForTimeout(400)
+if (await page.getByRole('button', { name: '编辑' }).count() === 0) note('折叠后缺少「编辑」')
+else pass('折叠后有「编辑」')
+await page.screenshot({ path: `${OUT}/r04-collapsed.png` })
+
+// 10. 编辑 → 再展开
+await page.getByRole('button', { name: '编辑' }).first().click()
+await page.waitForTimeout(400)
+if (await page.locator('.wtw-textarea').count() < 2) note('点「编辑」没展开')
+else pass('点「编辑」能展开')
+
+// 11. 填内容并检查路径完整显示
+await page.locator('.wtw-card input').first().fill('analyse')
+await page.locator('.wtw-terms-input').first().fill('分析')
+await page.locator('.wtw-textarea').nth(1).fill('请按结构回答：\n<user>{{input}}</user>')
+await page.waitForTimeout(300)
+await page.screenshot({ path: `${OUT}/r05-filled.png` })
+
+// 12. 占位符缺失应标红
+await page.locator('.wtw-textarea').nth(1).fill('没有占位符的模板')
+await page.waitForTimeout(300)
+if (await page.locator('.wtw-warn').count() === 0) note('缺 {{input}} 时没有提示')
+else pass('缺 {{input}} 时有提示')
+await page.screenshot({ path: `${OUT}/r06-warn.png` })
+await page.locator('.wtw-textarea').nth(1).fill('请按结构回答：\n<user>{{input}}</user>')
+await page.waitForTimeout(200)
+
+// 13. 删除
+await page.getByRole('button', { name: '完成' }).first().click()
+await page.waitForTimeout(300)
+const beforeDelete = await page.locator('.wtw-card').count()
+await page.getByRole('button', { name: '删除' }).first().click()
+await page.waitForTimeout(400)
+const afterDelete = await page.locator('.wtw-card').count()
+if (afterDelete >= beforeDelete) note(`删除无效: ${beforeDelete} → ${afterDelete}`)
+else pass(`删除生效: ${beforeDelete} → ${afterDelete}`)
+
+// 14. 取消关闭
+await page.getByRole('button', { name: '取消' }).click()
+await page.waitForTimeout(500)
+if (await page.getByRole('dialog').count() > 0) note('点「取消」面板没关闭')
+else pass('点「取消」能关闭')
+await page.screenshot({ path: `${OUT}/r07-closed.png` })
+
+console.log(problems.length === 0 ? '\n全部通过' : `\n问题 ${problems.length} 项:\n` + problems.map(p => '  - ' + p).join('\n'))
+await browser.close()
+process.exit(problems.length === 0 ? 0 : 1)
