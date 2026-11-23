@@ -468,8 +468,9 @@ window.__ModuleLoader__.load({
         message !== '' ? h('p', { className: `${NS}-note` }, message) : null,
         // 「新增规则」放在列表上方而不是底部：规则多了以后，底部的按钮要滚过整屏表单
         // 才够得着，而新增这个动作和列表内容无关，位置应当固定。
+        // 用 outline 而不是 ghost：ghost 变体是纯文字，夹在"共 N 条"旁边会被当成小标题。
         h('div', { className: `${NS}-addrow` },
-          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, translate('add')),
+          h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: add }, translate('add')),
           h('span', { className: `${NS}-spacer` }),
           entries.length > 0
             ? h('span', { className: `${NS}-count` }, translate('ruleCount')(entries.length))

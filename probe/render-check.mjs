@@ -87,6 +87,9 @@ const harness = `<!doctype html>
   .ui-btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; cursor: pointer;
     border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; }
   .ui-btn.ui-primary { background: #f5f5f7; color: #1b1b1f; border-color: transparent; }
+  /* 抄宿主 .outline：透明 border 保布局，可见描边靠 inset shadow。 */
+  .ui-btn.ui-outline { border-color: transparent;
+    box-shadow: inset 0 0 0 0.5px var(--dsw-alias-border-l3, rgba(255,255,255,.16)); }
   .ui-modal-card { width: min(720px, 94vw); }
   /* 复现宿主深色主题。取值直接抄自宿主 design-platform.css 的深色段，
      不是随手编的：变量名或回退值写错时（例如用不存在的 --dsw-alias-border）
