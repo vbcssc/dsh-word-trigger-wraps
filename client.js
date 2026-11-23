@@ -20,6 +20,9 @@ window.__ModuleLoader__.load({
     const React = require('react')
     const h = React.createElement
     const { Modal, Button, Input } = require('@deepseek-ai/dsh-client-ui-primitives')
+    // 槽位之间共享状态的正式约定：按钮与面板声明同一个 handle，渲染器按
+    // 「handle × sessionId」共享实例。
+    const { defineStore } = require('@deepseek-ai/dsh-client-store')
 
     /** 必须等于 host 包名。 */
     const name = 'dsh-word-trigger-wraps'
@@ -282,15 +285,43 @@ window.__ModuleLoader__.load({
       }
     }
 
-    /** 工具栏按钮。 */
+    /**
+     * 工具栏按钮。
+     *
+     * 直接从槽位运行时读 `store` / `useStore` / `actions`，不再由外层工厂把 props 拼进去：
+     * 槽位组件是被 React 渲染的，外层再直接调用一次就会变成普通函数调用。
+     * @param {Function} t - 字典查询。
+     * @returns {Function} 组件。
+     */
     function makeTrigger(t) {
       return function WrapTrigger(props) {
-        const { onOpen } = props || {}
+        const { useStore, actions } = props || {}
+        const active = typeof useStore === 'function' ? useStore(state => state.open) : false
         return h(Button, {
           variant: 'ghost',
           size: 'sm',
-          onClick: () => { if (typeof onOpen === 'function') onOpen() },
+          'aria-haspopup': 'dialog',
+          'aria-expanded': active,
+          title: t('buttonLabel'),
+          onClick: () => { if (actions) actions.open() },
         }, t('buttonLabel'))
+      }
+    }
+
+    /**
+     * 面板宿主：订阅 store，闭合时才渲染。
+     *
+     * 面板本身是普通组件（内部有 hooks），必须作为元素交给 React 渲染，
+     * 不能 `makePanel(t)(props)` 直接调用——那样 hooks 会落在渲染上下文之外。
+     * @param {Function} t - 字典查询。
+     * @returns {Function} 组件。
+     */
+    function makePanelHost(t) {
+      return function WrapPanelHost(props) {
+        const { useStore, actions } = props || {}
+        const open = typeof useStore === 'function' ? useStore(state => state.open) : false
+        if (!open) return null
+        return h(makePanel(t), { ...props, onRequestClose: () => { if (actions) actions.close() } })
       }
     }
 
@@ -314,44 +345,22 @@ window.__ModuleLoader__.load({
 `
 
     /**
-     * 造一个极小的外部 store：面板开合状态。
+     * 面板开合的共享 store。
      *
-     * 不能在 `apply` 里调 `React.useState` —— 那是普通函数而不是组件，hooks 只能在组件
-     * 内部调用。store 用订阅通知组件重渲染。
-     * @returns {{get: () => boolean, set: (next: boolean) => void, subscribe: (fn: Function) => Function}} store。
+     * 按钮与面板声明**同一个 handle、同一 scope**，渲染器按「handle × sessionId」共享
+     * 实例，所以按钮点开的正是面板要读的那一份。这是宿主对槽位间通信的正式约定；
+     * 在 `apply` 里用 `React.useState` 自己做一份不行——那是普通函数，hooks 会落在
+     * 渲染上下文之外。
+     * @returns {object} `defineStore` 的 handle。
      */
-    function createOpenStore() {
-      let value = false
-      const listeners = new Set()
-      return {
-        get: () => value,
-        set: next => {
-          if (value === next) return
-          value = next
-          for (const listener of [...listeners]) {
-            try {
-              listener()
-            } catch {
-              // 单个订阅者坏了不影响其余。
-            }
-          }
+    function createStore() {
+      return defineStore({
+        init: () => ({ open: false }),
+        actions: {
+          open: draft => { draft.open = true },
+          close: draft => { draft.open = false },
         },
-        subscribe: listener => {
-          listeners.add(listener)
-          return () => listeners.delete(listener)
-        },
-      }
-    }
-
-    /**
-     * 订阅 store 并在变化时重渲染。
-     * @param {object} store - `createOpenStore` 的产物。
-     * @returns {boolean} 当前值。
-     */
-    function useOpen(store) {
-      const [, bump] = React.useState(0)
-      React.useEffect(() => store.subscribe(() => bump(n => n + 1)), [store])
-      return store.get()
+      })
     }
 
     /** 把样式挂到 document 上。 */
@@ -398,29 +407,27 @@ window.__ModuleLoader__.load({
 
         const locale = typeof document !== 'undefined' ? document.documentElement?.lang : ''
         const t = makeT(locale)
-        const openStore = createOpenStore()
-        const store = { open: openStore }
+        // 一个 handle 供两个槽位共享：按钮点开的正是面板要读的那一份。
+        const store = createStore()
 
         own(() => mountStyles(), `${NS}: styles`)
         own(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: NS,
+          // 避开「结构化」的 31 与「硬邦邦」的 30，排在它们之后。
           order: 40,
           label: () => t('buttonLabel'),
           store,
-        }, props => makeTrigger(t)({ ...props, onOpen: () => openStore.set(true) }))), `${NS}: trigger`)
+        }, makeTrigger(t))), `${NS}: trigger`)
         own(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: `${NS}-panel`,
-          order: 24,
+          // 避开 20（DSH 自己的 QueueDock）与 21（结构化）：相等 order 的先后
+          // 取决于插件物化次序，不确定。
+          order: 22,
           label: () => t('panelTitle'),
           store,
-        }, function WrapPanelHost(props) {
-          // 订阅放在组件里，开合才会触发这一格重渲染。
-          return useOpen(openStore)
-            ? makePanel(t)({ ...props, onRequestClose: () => openStore.set(false) })
-            : null
-        })), `${NS}: panel`)
+        }, makePanelHost(t))), `${NS}: panel`)
 
         try {
           console.info('[word-trigger-wraps] client loaded', {

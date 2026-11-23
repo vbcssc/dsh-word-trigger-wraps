@@ -21,6 +21,10 @@ async function loadClient() {
   const fakeRequire = id => {
     if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
     if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: () => null, Button: () => null, Input: () => null }
+    if (id === '@deepseek-ai/dsh-client-store') {
+      // 只记录 init/actions，handle 本身在槽位运行时由宿主解析。
+      return { defineStore: spec => ({ __store: spec }) }
+    }
     throw new Error(`unexpected require: ${id}`)
   }
   const plugin = descriptor.factory(fakeRequire)
@@ -105,4 +109,84 @@ test('CSS 不含未插值的模板标记', async () => {
   const { internals } = await loadClient()
   assert.ok(internals.CSS.includes('.wtw-panel'))
   assert.ok(!/\$\{/.test(internals.CSS), '样式里不该残留未插值的表达式')
+})
+
+/**
+ * 用最小渲染器跑一遍两个槽位组件。
+ *
+ * 这里锁的是一个真实故障：把含 hooks 的组件在工厂外**直接调用**（`makePanel(t)(props)`）
+ * 会让 hooks 落在渲染上下文之外，表现为按钮完全不出现。判据是"组件作为函数被 React 调"，
+ * 而不是"被自己的装备代码调"。
+ */
+test('按钮与面板都作为组件被渲染，且共享同一个 store handle', async () => {
+  const registered = {}
+  const plugin = await (async () => {
+    const bucket = []
+    // 样式挂载要碰 DOM：给一个最小 document 桩，别让测试依赖 jsdom。
+    globalThis.document = {
+      documentElement: { lang: 'zh-CN' },
+      getElementById: () => null,
+      createElement: () => ({ id: '', textContent: '', remove: () => {} }),
+      head: { appendChild: () => {} },
+    }
+    globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
+    await import(`../client.js?v=${Math.random()}`)
+    const fakeRequire = id => {
+      if (id === 'react') {
+        return {
+          createElement: (type, props, ...kids) => ({ type, props: props ?? {}, kids, __el: true }),
+          useState: () => [false, () => {}],
+          useEffect: () => {},
+          useCallback: fn => fn,
+        }
+      }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+      if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ __store: spec }) }
+      throw new Error(`unexpected require: ${id}`)
+    }
+    return bucket[0].factory(fakeRequire)
+  })()
+
+  // 模拟 slots 运行时：记录注册项，开合状态由 store 的 actions 驱动。
+  const state = { open: false }
+  const ctx = {
+    effect: fn => fn(),
+    slots: {
+      inject: (_name, fn) => fn(),
+      register: (options, component) => { registered[options.name] = { options, component } },
+    },
+  }
+  plugin.apply(ctx)
+
+  const trigger = registered['conversation.input.left']
+  const panel = registered['conversation.input.dock']
+  assert.ok(trigger, '输入框工具栏必须注册按钮')
+  assert.ok(panel, '面板必须注册到 dock')
+
+  // 两个注册必须指向同一个 store handle，否则按钮点开的东西面板看不到。
+  assert.equal(trigger.options.store, panel.options.store)
+
+  // 按钮在面板关闭时也必须渲染出来——这是"完全看不到入口"这个故障的判据。
+  const button = trigger.component({
+    sessionId: 's1',
+    useStore: selector => selector(state),
+    actions: { open: () => { state.open = true } },
+  })
+  assert.equal(button.kind ?? button.type, 'Button')
+
+  // 面板闭合时不渲染。
+  assert.equal(panel.component({
+    sessionId: 's1',
+    useStore: selector => selector(state),
+    actions: { close: () => { state.open = false } },
+  }), null)
+
+  // 点击按钮后，面板应当渲染出一个真实元素而不是直接调用组件的结果。
+  state.open = true
+  const opened = panel.component({
+    sessionId: 's1',
+    useStore: selector => selector(state),
+    actions: { close: () => { state.open = false } },
+  })
+  assert.ok(opened !== null && opened !== undefined, '打开后必须渲染面板')
 })
