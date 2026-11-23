@@ -59,6 +59,26 @@ const harness = `<!doctype html>
   .wtw-hostbar { display: flex; gap: 8px; align-items: center; padding: 10px;
     border: 1px dashed #666; border-radius: 8px; margin-bottom: 16px; }
   .wtw-hostbar::before { content: "输入框工具栏 →"; font-size: 12px; opacity: .6; }
+
+  /* 还原宿主 Modal.module.css 的布局尺寸，否则截图看不出真实间距：
+     title 行 22/14/12/24、body 左右 24、footer 右对齐 24、卡片 380px 起。 */
+  .ui-modal-backdrop { position: fixed; inset: 0; display: flex; align-items: center;
+    justify-content: center; padding: 24px; background: rgba(0,0,0,.45); }
+  .ui-modal { box-sizing: border-box; display: flex; flex-direction: column; gap: 20px;
+    width: min(380px, 100%); padding: 0 0 24px; overflow: hidden; border-radius: 12px;
+    background: #24242a; box-shadow: 0 12px 40px rgba(0,0,0,.5); }
+  .ui-modal-head { display: flex; align-items: center; justify-content: space-between;
+    gap: 8px; padding: 22px 14px 12px 24px; }
+  .ui-modal-head h2 { margin: 0; font-size: 16px; line-height: 24px; font-weight: 500; }
+  .ui-modal-x { border: 0; background: transparent; color: inherit; cursor: pointer;
+    width: 28px; height: 28px; border-radius: 6px; font-size: 14px; }
+  .ui-modal-content { display: flex; flex-direction: column; }
+  .ui-modal-body { display: flex; flex-direction: column; min-width: 0; margin-top: 20px; padding: 0 24px; }
+  .ui-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; }
+  .ui-btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; cursor: pointer;
+    border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; }
+  .ui-btn.ui-primary { background: #f5f5f7; color: #1b1b1f; border-color: transparent; }
+  .ui-modal-card { width: min(720px, 94vw); }
 </style></head>
 <body>
 <div id="root"></div>
@@ -94,12 +114,14 @@ function Modal(props) {
   if (!open) return null;
   return h('div', { className: 'ui-modal-backdrop' },
     h('div', { className: 'ui-modal ' + (className || ''), role: 'dialog', 'aria-label': title },
-      h('div', { className: 'ui-modal-head' },
-        h('h2', null, title),
-        h('button', { className: 'ui-modal-x', 'aria-label': closeLabel || 'close', onClick: onClose }, '✕'),
+      h('div', { className: 'ui-modal-content' + (contentClassName ? ' ' + contentClassName : '') },
+        h('div', { className: 'ui-modal-head' },
+          h('h2', null, title),
+          h('button', { className: 'ui-modal-x', 'aria-label': closeLabel || 'close', onClick: onClose }, '✕'),
+        ),
+        children === undefined ? null : h('div', { className: 'ui-modal-body' }, children),
       ),
-      h('div', { className: contentClassName || '' }, children),
-      footer ? h('div', { className: 'ui-modal-foot' }, footer) : null,
+      footer === undefined ? null : h('div', { className: 'ui-modal-foot' }, footer),
     ),
   );
 }
@@ -272,6 +294,12 @@ const L = expectZh
   ? { add: '新增规则', cancel: '取消', save: '保存', done: '完成', remove: '删除', edit: '编辑' }
   : { add: 'Add rule', cancel: 'Cancel', save: 'Save', done: 'Done', remove: 'Remove', edit: 'Edit' }
 
+// 诊断：打印对话框里实际渲染了什么
+if (process.env.WTW_DEBUG === '1') {
+  const dump = await page.locator('[role="dialog"]').first().innerHTML().catch(() => '(no dialog)')
+  console.log('  [debug] dialog HTML:', dump.slice(0, 1200))
+}
+
 // 5. 三个按钮齐全
 for (const label of [L.add, L.cancel, L.save]) {
   if (await page.getByRole('button', { name: label }).count() === 0) note(`底栏缺少「${label}」`)
@@ -346,6 +374,24 @@ await page.waitForTimeout(500)
 if (await page.getByRole('dialog').count() > 0) note('点「取消」面板没关闭')
 else pass('点「取消」能关闭')
 await page.screenshot({ path: `${OUT}/r07-closed.png` })
+
+// 15. 反复开合不得狂闪。
+// 成因：注册处每次渲染现造组件类型，React 卸载重挂整棵子树，重挂又触发拉取 → 无限循环。
+await page.evaluate(() => {
+  window.__MUTATIONS__ = 0
+  window.__OBS__ = new MutationObserver(records => { window.__MUTATIONS__ += records.length })
+  window.__OBS__.observe(document.getElementById('root'), { childList: true, subtree: true })
+})
+for (let round = 0; round < 3; round += 1) {
+  await trigger.first().click()
+  await page.waitForTimeout(800)
+  await page.getByRole('button', { name: L.cancel }).click()
+  await page.waitForTimeout(800)
+}
+const mutations = await page.evaluate(() => { window.__OBS__.disconnect(); return window.__MUTATIONS__ })
+// 3 轮开关的合理上限；狂闪时这个数会是几百到上千。
+if (mutations > 200) note(`开关 3 轮 DOM 变更 ${mutations} 次，疑似狂闪`)
+else pass(`开关 3 轮 DOM 变更 ${mutations} 次，无狂闪`)
 
 console.log(problems.length === 0 ? '\n全部通过' : `\n问题 ${problems.length} 项:\n` + problems.map(p => '  - ' + p).join('\n'))
 await browser.close()

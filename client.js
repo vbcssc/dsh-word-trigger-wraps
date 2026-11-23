@@ -34,6 +34,16 @@ window.__ModuleLoader__.load({
     /** 样式前缀。 */
     const NS = 'wtw'
 
+    /**
+     * 当前语言下的文案查询。
+     *
+     * 组件必须是模块级常量才能保持身份稳定（见 `WrapPanel` 的说明），所以文案查询
+     * 通过这个模块级引用传给它们，而不是让组件工厂在渲染期现造一个组件。
+     * @type {Function}
+     */
+    let translate = key => key
+
+
     /** 语言字典。 */
     const DICT = {
       zh: {
@@ -52,7 +62,7 @@ window.__ModuleLoader__.load({
         matchOnLabel: '匹配位置',
         matchOnLeading: '只看开头',
         matchOnAnywhere: '任意位置',
-        priorityLabel: '优先级（越大越优先）',
+        priorityLabel: '优先级',
         saved: '已保存',
         loadFailed: '读取词表失败',
         saveFailed: '保存失败',
@@ -81,7 +91,7 @@ window.__ModuleLoader__.load({
         matchOnLabel: 'Match position',
         matchOnLeading: 'Leading only',
         matchOnAnywhere: 'Anywhere',
-        priorityLabel: 'Priority (higher wins)',
+        priorityLabel: 'Priority',
         saved: 'Saved',
         loadFailed: 'Failed to load rules',
         saveFailed: 'Failed to save',
@@ -189,49 +199,42 @@ window.__ModuleLoader__.load({
      * @param {object} props - 槽位运行时传入的组件属性。
      * @returns {object|null} 元素。
      */
-    function EntryCard({ entry, index, t, expanded, onChange, onRemove, onToggle }) {
+    function EntryCard({ entry, index, expanded, onChange, onRemove, onToggle }) {
       const problems = localProblems(entry)
       const set = patch => onChange(index, { ...entry, ...patch })
 
       if (!expanded) {
         const terms = entry.match.filter(term => term.trim() !== '')
         return h('div', { className: `${NS}-card ${NS}-collapsed` },
-          h('div', { className: `${NS}-row` },
-            h('span', { className: `${NS}-id` }, entry.id),
-            h('span', { className: `${NS}-terms` }, terms.join(' / ') || t('matchLabel')),
-            h('span', { className: `${NS}-spacer` }),
-            h('span', { className: `${NS}-hint` }, t('collapsedHint')(terms.length)),
-            h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, t('edit')),
-            h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, t('remove')),
-          ),
-          problems.length > 0
-            ? h('p', { className: `${NS}-warn` }, problems.includes('template') ? t('placeholderMissing') : t('unsaved'))
-            : null,
+          h('span', { className: `${NS}-id` }, entry.id),
+          h('span', { className: `${NS}-terms` }, terms.join(' / ') || translate('matchLabel')),
+          h('span', { className: `${NS}-spacer` }),
+          h('span', { className: `${NS}-count` }, translate('collapsedHint')(terms.length)),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, translate('edit')),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, translate('remove')),
         )
       }
 
       return h('div', { className: `${NS}-card` },
         h('div', { className: `${NS}-row` },
           h('label', { className: `${NS}-field` },
-            h('span', { className: `${NS}-label` }, t('idLabel')),
+            h('span', { className: `${NS}-label` }, translate('idLabel')),
             h(Input, {
               value: entry.id,
               onChange: event => set({ id: event.target.value }),
             }),
           ),
           h('label', { className: `${NS}-field ${NS}-narrow` },
-            h('span', { className: `${NS}-label` }, t('priorityLabel')),
+            h('span', { className: `${NS}-label` }, translate('priorityLabel')),
             h(Input, {
               type: 'number',
               value: String(entry.priority),
               onChange: event => set({ priority: Number(event.target.value) }),
             }),
           ),
-          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, t('done')),
-          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, t('remove')),
         ),
         h('label', { className: `${NS}-field` },
-          h('span', { className: `${NS}-label` }, t('matchLabel')),
+          h('span', { className: `${NS}-label` }, translate('matchLabel')),
           h('textarea', {
             className: `${NS}-textarea ${NS}-terms-input`,
             rows: 3,
@@ -240,223 +243,273 @@ window.__ModuleLoader__.load({
           }),
         ),
         h('label', { className: `${NS}-field` },
-          h('span', { className: `${NS}-label` }, t('templateLabel')),
+          h('span', { className: `${NS}-label` }, translate('templateLabel')),
           h('textarea', {
             className: `${NS}-textarea`,
-            rows: 6,
+            rows: 4,
             value: entry.template,
             onChange: event => set({ template: event.target.value }),
           }),
         ),
-        h('div', { className: `${NS}-row` },
+        h('div', { className: `${NS}-actions` },
           h('label', { className: `${NS}-field ${NS}-narrow` },
-            h('span', { className: `${NS}-label` }, t('matchOnLabel')),
+            h('span', { className: `${NS}-label` }, translate('matchOnLabel')),
             h('select', {
               className: `${NS}-select`,
               value: entry.matchOn,
               onChange: event => set({ matchOn: event.target.value }),
             },
-              h('option', { value: 'leading' }, t('matchOnLeading')),
-              h('option', { value: 'anywhere' }, t('matchOnAnywhere')),
+              h('option', { value: 'leading' }, translate('matchOnLeading')),
+              h('option', { value: 'anywhere' }, translate('matchOnAnywhere')),
             ),
           ),
+          h('span', { className: `${NS}-spacer` }),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, translate('remove')),
+          h(Button, { variant: 'primary', size: 'sm', onClick: () => onToggle(index) }, translate('done')),
         ),
         problems.includes('template')
-          ? h('p', { className: `${NS}-warn` }, t('placeholderMissing'))
+          ? h('p', { className: `${NS}-warn` }, translate('placeholderMissing'))
           : null,
       )
     }
 
-    /** 编辑面板。 */
-    function makePanel(t) {
-      return function WrapPanel(props) {
-        const { sessionId, onRequestClose } = props || {}
-        if (sessionId === undefined) return null
-        const [phase, setPhase] = React.useState('loading')
-        const [entries, setEntries] = React.useState([])
-        /** 展开中的规则下标集合。新增的自动展开。 */
-        const [expanded, setExpanded] = React.useState({})
-        const [message, setMessage] = React.useState('')
-        const [directory, setDirectory] = React.useState('')
+    /**
+     * 编辑面板。
+     *
+     * 组件身份必须稳定：早先写成 `makePanel(t)` 再由宿主 `h(makePanel(t), props)`，
+     * 每次渲染都产生新的函数对象，React 视为另一种组件而卸载重挂整棵子树；重挂又触发
+     * `useEffect → reload → setState`，于是无限循环，界面狂闪。现在文案经 props 传入。
+     * @param {object} props - 槽位运行时属性加 `t`、`onRequestClose`。
+     * @returns {object|null} 元素。
+     */
+    function WrapPanel(props) {
+      const { sessionId, onRequestClose } = props || {}
+      if (sessionId === undefined) return null
+      const [phase, setPhase] = React.useState('loading')
+      const [entries, setEntries] = React.useState([])
+      /** 展开中的规则下标集合。新增的自动展开。 */
+      const [expanded, setExpanded] = React.useState({})
+      const [message, setMessage] = React.useState('')
+      const [directory, setDirectory] = React.useState('')
 
-        const reload = React.useCallback(async () => {
-          setPhase('loading')
-          try {
-            const body = await loadEntries(sessionId)
-            setEntries(body.entries ?? [])
-            setDirectory(body.directory ?? '')
-            setExpanded({})
-            setMessage('')
-            setPhase('ready')
-          } catch (error) {
-            setMessage(`${t('loadFailed')}：${String(error.message ?? error)}`)
-            setPhase('error')
-          }
-        }, [sessionId])
-
-        React.useEffect(() => { void reload() }, [reload])
-
-        const busy = phase === 'saving'
-
-        const update = (next) => {
-          setEntries(next)
-        }
-
-        const change = (at, value) => update(entries.map((item, i) => (i === at ? value : item)))
-        const remove = (at) => {
-          update(entries.filter((_item, i) => i !== at))
-          // 下标会整体前移，展开集合一律清空，避免展开错行。
+      // `t` 每次渲染都是同一个字典查询，放进依赖不会引起重复拉取。
+      const reload = React.useCallback(async () => {
+        setPhase('loading')
+        try {
+          const body = await loadEntries(sessionId)
+          setEntries(body.entries ?? [])
+          setDirectory(body.directory ?? '')
           setExpanded({})
-        }
-        const toggle = (at) => setExpanded(current => {
-          const next = { ...current }
-          if (next[at] === true) delete next[at]
-          else next[at] = true
-          return next
-        })
-        const add = () => {
-          const index = entries.length
-          update([...entries, blankEntry(index + 1)])
-          setExpanded(current => ({ ...current, [index]: true }))
-        }
-
-        /**
-         * 取消：丢弃未保存的改动并关闭。
-         *
-         * 直接关闭、不再 reload：用户点「取消」就是要退出，重新拉一遍数据只会让面板
-         * 留在原地、改动却悄悄消失，看起来像按钮没反应。
-         */
-        const cancel = () => {
-          if (busy) return
-          if (typeof onRequestClose === 'function') onRequestClose()
-        }
-
-        const save = async () => {
-          setPhase('saving')
           setMessage('')
-          try {
-            await saveEntries(sessionId, entries.map(normalize))
-            setPhase('ready')
-            await reload()
-            setMessage(t('saved'))
-          } catch (error) {
-            setMessage(`${t('saveFailed')}：${String(error.message ?? error)}`)
-            setPhase('ready')
-          }
+          setPhase('ready')
+        } catch (error) {
+          setMessage(`${translate('loadFailed')}：${String(error.message ?? error)}`)
+          setPhase('error')
         }
+      }, [sessionId])
 
-        return h(Modal, {
-          open: true,
-          onClose: cancel,
-          title: t('panelTitle'),
-          closeLabel: t('close'),
-          description: t('panelDesc'),
-          className: `${NS}-panel`,
-          contentClassName: `${NS}-panelContent`,
-          footer: h('div', { className: `${NS}-footer` },
-            message !== '' ? h('span', { className: `${NS}-note` }, message) : null,
-            h('span', { className: `${NS}-spacer` }),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, t('add')),
-            h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: cancel }, t('cancel')),
-            h(Button, {
-              variant: 'primary',
-              size: 'sm',
-              disabled: busy,
-              onClick: () => { void save() },
-            }, busy ? t('saving') : t('save')),
-          ),
-        },
-          // 路径单独一行并允许换行：底部栏放不下中文长路径，截断后看不出保存到哪，
-          // 而"存错目录"正是这个面板最该避免的误会。
-          directory !== ''
-            ? h('p', { className: `${NS}-path` }, `${t('directory')}: ${directory}`)
-            : null,
+      React.useEffect(() => { void reload() }, [reload])
+
+      const busy = phase === 'saving'
+
+      const change = (at, value) => setEntries(list => list.map((item, i) => (i === at ? value : item)))
+      const remove = (at) => {
+        setEntries(list => list.filter((_item, i) => i !== at))
+        // 下标会整体前移，展开集合一律清空，避免展开错行。
+        setExpanded({})
+      }
+      const toggle = (at) => setExpanded(current => {
+        const next = { ...current }
+        if (next[at] === true) delete next[at]
+        else next[at] = true
+        return next
+      })
+      const add = () => {
+        setEntries(list => {
+          setExpanded(current => ({ ...current, [list.length]: true }))
+          return [...list, blankEntry(list.length + 1)]
+        })
+      }
+
+      /**
+       * 取消：丢弃未保存的改动并关闭。
+       *
+       * 直接关闭、不再 reload：用户点「取消」就是要退出，重新拉一遍数据只会让面板
+       * 留在原地、改动却悄悄消失，看起来像按钮没反应。
+       */
+      const cancel = () => {
+        if (busy) return
+        if (typeof onRequestClose === 'function') onRequestClose()
+      }
+
+      const save = async () => {
+        setPhase('saving')
+        setMessage('')
+        try {
+          await saveEntries(sessionId, entries.map(normalize))
+          setPhase('ready')
+          await reload()
+          setMessage(translate('saved'))
+        } catch (error) {
+          setMessage(`${translate('saveFailed')}：${String(error.message ?? error)}`)
+          setPhase('ready')
+        }
+      }
+
+      return h(Modal, {
+        open: true,
+        onClose: cancel,
+        title: translate('panelTitle'),
+        closeLabel: translate('close'),
+        className: `${NS}-panel`,
+        footer: h('div', { className: `${NS}-footer` },
+          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: cancel }, translate('cancel')),
+          h(Button, {
+            variant: 'primary',
+            size: 'sm',
+            disabled: busy,
+            onClick: () => { void save() },
+          }, busy ? translate('saving') : translate('save')),
+        ),
+      },
+        // 说明与路径做成同一档小字元信息，紧贴内容区顶部；空状态用正文级字号。
+        h('div', { className: `${NS}-meta` },
+          h('p', { className: `${NS}-desc` }, translate('panelDesc')),
+          directory !== '' ? h('p', { className: `${NS}-path` }, `${translate('directory')}: ${directory}`) : null,
+        ),
+        message !== '' ? h('p', { className: `${NS}-note` }, message) : null,
+        h('div', { className: `${NS}-list` },
           entries.length === 0
-            ? h('p', { className: `${NS}-empty` }, t('empty'))
+            ? h('p', { className: `${NS}-empty` }, translate('empty'))
             : entries.map((entry, index) => h(EntryCard, {
               key: `${entry.id}-${index}`,
               entry,
               index,
-              t,
               expanded: expanded[index] === true,
               onChange: change,
               onRemove: remove,
               onToggle: toggle,
             })),
-        )
-      }
+        ),
+        h('div', { className: `${NS}-addrow` },
+          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, translate('add')),
+        ),
+      )
     }
-
     /**
      * 工具栏按钮。
      *
-     * 直接从槽位运行时读 `store` / `useStore` / `actions`，不再由外层工厂把 props 拼进去：
-     * 槽位组件是被 React 渲染的，外层再直接调用一次就会变成普通函数调用。
-     * @param {Function} t - 字典查询。
-     * @returns {Function} 组件。
+     * @param {object} props - 槽位运行时属性。
+     * @returns {object} 元素。
      */
-    function makeTrigger(t) {
-      return function WrapTrigger(props) {
-        const { useStore, actions } = props || {}
-        const active = typeof useStore === 'function' ? useStore(state => state.open) : false
-        return h(Button, {
-          variant: 'ghost',
-          size: 'sm',
-          'aria-haspopup': 'dialog',
-          'aria-expanded': active,
-          title: t('buttonLabel'),
-          onClick: () => { if (actions) actions.open() },
-        }, t('buttonLabel'))
-      }
+    function WrapTrigger(props) {
+      const { useStore, actions } = props || {}
+      const active = typeof useStore === 'function' ? useStore(state => state.open) : false
+      return h(Button, {
+        variant: 'ghost',
+        size: 'sm',
+        'aria-haspopup': 'dialog',
+        'aria-expanded': active,
+        title: translate('buttonLabel'),
+        onClick: () => { if (actions) actions.open() },
+      }, translate('buttonLabel'))
     }
 
     /**
-     * 面板宿主：订阅 store，闭合时才渲染。
-     *
-     * 面板本身是普通组件（内部有 hooks），必须作为元素交给 React 渲染，
-     * 不能 `makePanel(t)(props)` 直接调用——那样 hooks 会落在渲染上下文之外。
-     * @param {Function} t - 字典查询。
-     * @returns {Function} 组件。
+     * 面板宿主：订阅 store，闭合时不渲染。
+     * @param {object} props - 槽位运行时属性。
+     * @returns {object|null} 元素。
      */
-    function makePanelHost(t) {
-      return function WrapPanelHost(props) {
-        const { useStore, actions } = props || {}
-        const open = typeof useStore === 'function' ? useStore(state => state.open) : false
-        if (!open) return null
-        return h(makePanel(t), { ...props, onRequestClose: () => { if (actions) actions.close() } })
-      }
+    function WrapPanelHost(props) {
+      const { useStore, actions } = props || {}
+      const open = typeof useStore === 'function' ? useStore(state => state.open) : false
+      if (!open) return null
+      return h(WrapPanel, {
+        ...props,
+        onRequestClose: () => { if (actions) actions.close() },
+      })
     }
 
-    /** 样式。 */
+    /**
+     * 样式。
+     *
+     * 三档字号，和宿主 Modal 自己的尺度对齐（标题 16 / 正文 14 / 元信息 12），
+     * 不再出现"路径 12px、空状态继承 16px"这种一大一小并排的混乱。
+     */
     const CSS = `
-.${NS}-panel { width: min(760px, 92vw); }
-.${NS}-panelContent { display: flex; flex-direction: column; gap: 10px; max-height: 62vh; overflow: auto; }
-.${NS}-card { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.12)); border-radius: 10px; }
-.${NS}-collapsed { gap: 4px; }
+.${NS}-panel { width: min(720px, 94vw); }
+
+/* 说明与保存目录合成一块元信息：12px、次级色、行高紧凑，与正文拉开层级。 */
+.${NS}-meta { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
+.${NS}-desc { margin: 0; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-secondary); }
+.${NS}-path {
+  margin: 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary));
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow-wrap: anywhere;
+  word-break: break-all;
+  user-select: text;
+  opacity: .85;
+}
+
+.${NS}-list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.${NS}-empty { margin: 0; padding: 18px 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
+
+/* 一条规则：折叠态一行摘要，展开态才铺表单。 */
+.${NS}-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--dsw-alias-border-secondary, var(--dsw-alias-border, rgba(0,0,0,.1)));
+  border-radius: 10px;
+  background: var(--dsw-alias-bg-layer-1, transparent);
+}
+.${NS}-collapsed { flex-direction: row; align-items: center; gap: 10px; padding: 8px 12px; }
+.${NS}-id { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; color: var(--dsw-alias-label-primary); }
+.${NS}-terms { font-size: 13px; color: var(--dsw-alias-label-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 55%; }
+.${NS}-count { font-size: 12px; color: var(--dsw-alias-label-tertiary, var(--dsw-alias-label-secondary)); white-space: nowrap; }
+.${NS}-spacer { flex: 1 1 auto; min-width: 0; }
+
 .${NS}-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* 展开态底部动作行：匹配位置在左，删除与完成靠右。 */
+.${NS}-actions { display: flex; gap: 8px; align-items: flex-end; }
 .${NS}-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-/* 只写横向伸缩。早先这里写的是 \`flex: 1 1 200px\`——在列方向的容器里，
-   flex-basis 就是**高度**，于是每个输入框被钉到 200px 高，一屏只放得下一条规则。 */
+/* 只写横向伸缩：列方向容器里 flex-basis 是**高度**，早先把输入框钉成了 200px。 */
 .${NS}-card > .${NS}-field { flex: 0 0 auto; }
 .${NS}-row > .${NS}-field { flex: 1 1 200px; }
-.${NS}-narrow { flex: 0 0 140px; }
-.${NS}-label { font-size: 12px; opacity: .72; }
-.${NS}-id { font-family: ui-monospace, monospace; font-size: 13px; }
-.${NS}-terms { font-size: 13px; opacity: .85; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 60%; }
-.${NS}-hint { font-size: 12px; opacity: .55; }
-.${NS}-textarea, .${NS}-select { width: 100%; box-sizing: border-box; font: inherit; font-size: 13px; padding: 6px 8px; border-radius: 8px; border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.14)); background: var(--dsw-alias-bg, transparent); color: inherit; resize: vertical; }
-.${NS}-terms-input { min-height: 60px; }
-.${NS}-empty { opacity: .7; margin: 0; }
-.${NS}-warn { color: var(--dsw-alias-danger, #c0392b); font-size: 12px; margin: 0; }
-/* 路径占满一行、按字符断行、可选中复制。早先用 max-width: 40% + ellipsis，
-   中文长路径被截成 "D:\\docker_and_big_models\\开源仓…"，看不出实际保存到哪。 */
-.${NS}-path { font-size: 12px; opacity: .6; font-family: ui-monospace, monospace; margin: 0; overflow-wrap: anywhere; word-break: break-all; user-select: text; }
-.${NS}-note { font-size: 12px; opacity: .8; }
-.${NS}-footer { display: flex; gap: 8px; align-items: center; width: 100%; flex-wrap: nowrap; }
-/* 按钮文字不许折行：底栏挤窄时「新增规则」会折成两行、「取消/保存」各占一列，
-   看起来像竖排按钮。 */
+.${NS}-card > .${NS}-row > .${NS}-narrow { flex: 0 0 110px; }
+.${NS}-narrow { flex: 0 0 96px; }
+/* Input 是宿主的块级控件，默认吃满容器；数字档位不需要那么宽。 */
+.${NS}-narrow input { width: 100%; }
+.${NS}-label { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
+
+.${NS}-textarea,
+.${NS}-select {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.14));
+  background: var(--dsw-alias-bg, transparent);
+  color: inherit;
+  resize: vertical;
+}
+.${NS}-terms-input { min-height: 56px; }
+
+.${NS}-warn { margin: 0; font-size: 12px; line-height: 16px; color: var(--dsw-alias-danger, #c0392b); }
+.${NS}-note { margin: 0 0 10px; font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); }
+
+/* 「新增规则」贴着列表下方左对齐，不与底部动作混在一起。 */
+.${NS}-addrow { display: flex; margin-top: 2px; }
+
+.${NS}-footer { display: flex; gap: 8px; align-items: center; justify-content: flex-end; width: 100%; }
 .${NS}-footer button { white-space: nowrap; flex: 0 0 auto; }
-.${NS}-spacer { flex: 1 1 auto; min-width: 0; }
 `
 
     /**
@@ -527,10 +580,13 @@ window.__ModuleLoader__.load({
         }
 
         const t = makeT(pickLang())
+        translate = t
         // 一个 handle 供两个槽位共享：按钮点开的正是面板要读的那一份。
         const store = createStore()
 
         own(() => mountStyles(), `${NS}: styles`)
+        // 注册的必须是**模块级组件**，文案作为 prop 传入：`t` 每次 `apply` 只造一份，
+        // 但组件若在注册处现造，每次渲染都会变成新类型。
         own(() => ctx.slots.inject('conversation.input.left', () => ctx.slots.register({
           name: 'conversation.input.left',
           id: NS,
@@ -538,7 +594,7 @@ window.__ModuleLoader__.load({
           order: 40,
           label: () => t('buttonLabel'),
           store,
-        }, makeTrigger(t))), `${NS}: trigger`)
+        }, WrapTrigger)), `${NS}: trigger`)
         own(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register({
           name: 'conversation.input.dock',
           id: `${NS}-panel`,
@@ -547,7 +603,7 @@ window.__ModuleLoader__.load({
           order: 22,
           label: () => t('panelTitle'),
           store,
-        }, makePanelHost(t))), `${NS}: panel`)
+        }, WrapPanelHost)), `${NS}: panel`)
 
         try {
           console.info('[word-trigger-wraps] client loaded', {

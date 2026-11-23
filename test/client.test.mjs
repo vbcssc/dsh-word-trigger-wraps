@@ -271,3 +271,46 @@ test('pickLang 优先按浏览器语言判定', async () => {
     restore()
   }
 })
+
+/**
+ * 注册的组件必须是稳定的模块级函数。
+ *
+ * 狂闪的根因就在这里：注册处现造组件（或是渲染期 `h(makePanel(t), ...)`），
+ * React 每次拿到新的函数类型就会卸载重挂整棵子树，重挂又触发拉取 → 无限循环。
+ */
+test('槽位注册的组件身份在多次 apply 之间保持不变', async () => {
+  const bucket = []
+  globalThis.window = { __ModuleLoader__: { load: d => bucket.push(d) } }
+  globalThis.document = {
+    documentElement: { lang: 'zh-CN' },
+    getElementById: () => null,
+    createElement: () => ({ id: '', textContent: '', remove: () => {} }),
+    head: { appendChild: () => {} },
+  }
+  await import(`../client.js?v=${Math.random()}`)
+  const plugin = bucket[0].factory(id => {
+    if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
+    throw new Error(`unexpected require: ${id}`)
+  })
+
+  const run = () => {
+    const seen = {}
+    const ctx = {
+      effect: fn => fn(),
+      slots: {
+        inject: (_name, fn) => fn(),
+        register: (options, component) => { seen[options.name] = component },
+      },
+    }
+    plugin.apply(ctx)
+    return seen
+  }
+
+  const first = run()
+  const second = run()
+  // 组件身份稳定：两次 apply 拿到的是同一个函数对象。若是工厂现造，这里必然不同。
+  assert.equal(first['conversation.input.left'], second['conversation.input.left'])
+  assert.equal(first['conversation.input.dock'], second['conversation.input.dock'])
+})
