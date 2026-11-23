@@ -72,6 +72,7 @@ window.__ModuleLoader__.load({
         edit: '编辑',
         done: '完成',
         collapsedHint: (n) => `${n} 个词`,
+        ruleCount: (n) => `共 ${n} 条`,
         removeConfirm: '再点一次删除',
         unsaved: '有未保存的修改',
       },
@@ -101,6 +102,7 @@ window.__ModuleLoader__.load({
         edit: 'Edit',
         done: 'Done',
         collapsedHint: (n) => `${n} term${n === 1 ? '' : 's'}`,
+        ruleCount: (n) => `${n} rule${n === 1 ? '' : 's'}`,
         removeConfirm: 'Click again to delete',
         unsaved: 'Unsaved changes',
       },
@@ -206,7 +208,7 @@ window.__ModuleLoader__.load({
 
       if (!expanded) {
         const terms = entry.match.filter(term => term.trim() !== '')
-        return h('div', { className: `${NS}-card ${NS}-collapsed` },
+        return h('div', { className: `${NS}-card ${NS}-collapsed`, 'data-wtw-uid': entry.uid },
           h('span', { className: `${NS}-id` }, entry.id),
           h('span', { className: `${NS}-terms` }, terms.join(' / ') || translate('matchLabel')),
           h('span', { className: `${NS}-spacer` }),
@@ -216,7 +218,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      return h('div', { className: `${NS}-card` },
+      return h('div', { className: `${NS}-card`, 'data-wtw-uid': entry.uid },
         h('div', { className: `${NS}-row` },
           h('label', { className: `${NS}-field` },
             h('span', { className: `${NS}-label` }, translate('idLabel')),
@@ -298,6 +300,18 @@ window.__ModuleLoader__.load({
       const [baseline, setBaseline] = React.useState({})
       const [message, setMessage] = React.useState('')
       const [directory, setDirectory] = React.useState('')
+      /** 新增后要滚到哪一条；用 uid 而不是下标，避免渲染时错位。 */
+      const [pendingScroll, setPendingScroll] = React.useState(null)
+
+      // 新增的规则可能落在列表可视区之外，把它滚进来——否则用户以为按钮没反应。
+      React.useEffect(() => {
+        if (pendingScroll === null) return
+        const node = document.querySelector(`[data-wtw-uid="${pendingScroll}"]`)
+        if (node !== null && typeof node.scrollIntoView === 'function') {
+          node.scrollIntoView({ block: 'nearest' })
+        }
+        setPendingScroll(null)
+      }, [pendingScroll, entries])
 
       // `t` 每次渲染都是同一个字典查询，放进依赖不会引起重复拉取。
       const reload = React.useCallback(async () => {
@@ -402,6 +416,7 @@ window.__ModuleLoader__.load({
         setEntries(list => [...list, fresh])
         setExpanded(current => ({ ...current, [fresh.uid]: true }))
         setBaseline(current => ({ ...current, [fresh.uid]: null }))
+        setPendingScroll(fresh.uid)
       }
 
       /**
@@ -451,6 +466,15 @@ window.__ModuleLoader__.load({
           directory !== '' ? h('p', { className: `${NS}-path` }, `${translate('directory')}: ${directory}`) : null,
         ),
         message !== '' ? h('p', { className: `${NS}-note` }, message) : null,
+        // 「新增规则」放在列表上方而不是底部：规则多了以后，底部的按钮要滚过整屏表单
+        // 才够得着，而新增这个动作和列表内容无关，位置应当固定。
+        h('div', { className: `${NS}-addrow` },
+          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, translate('add')),
+          h('span', { className: `${NS}-spacer` }),
+          entries.length > 0
+            ? h('span', { className: `${NS}-count` }, translate('ruleCount')(entries.length))
+            : null,
+        ),
         h('div', { className: `${NS}-list` },
           entries.length === 0
             ? h('p', { className: `${NS}-empty` }, translate('empty'))
@@ -466,11 +490,9 @@ window.__ModuleLoader__.load({
               onEdit: at => expand(at, false),
             })),
         ),
-        h('div', { className: `${NS}-addrow` },
-          h(Button, { variant: 'ghost', size: 'sm', disabled: busy, onClick: add }, translate('add')),
-        ),
       )
     }
+
     /**
      * 工具栏按钮。
      *
@@ -529,7 +551,7 @@ window.__ModuleLoader__.load({
   opacity: .85;
 }
 
-.${NS}-list { display: flex; flex-direction: column; gap: 8px; max-height: 46vh; overflow-y: auto; }
+.${NS}-list { display: flex; flex-direction: column; gap: 8px; max-height: 48vh; overflow-y: auto; padding-right: 2px; }
 .${NS}-empty { margin: 0; padding: 18px 0; font-size: 14px; line-height: 22px; color: var(--dsw-alias-label-secondary); }
 
 /* 一条规则：折叠态一行摘要，展开态才铺表单。 */

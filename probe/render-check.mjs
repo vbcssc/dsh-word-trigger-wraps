@@ -460,6 +460,42 @@ const mutations = await page.evaluate(() => { window.__OBS__.disconnect(); retur
 if (mutations > 200) note(`开关 3 轮 DOM 变更 ${mutations} 次，疑似狂闪`)
 else pass(`开关 3 轮 DOM 变更 ${mutations} 次，无狂闪`)
 
+// 16. 规则很多时：新增按钮仍在固定位置，且新规则会滚进可视区。
+await trigger.first().click()
+await page.waitForTimeout(900)
+for (let i = 0; i < 6; i += 1) {
+  const addBtn = page.getByRole('button', { name: L.add })
+  if (await addBtn.count() === 0) { note('新增按钮不见了'); break }
+  await addBtn.click()
+  await page.waitForTimeout(250)
+}
+const cardCount = await page.locator('.wtw-card').count()
+if (cardCount < 5) note(`规则没加够，实际 ${cardCount} 条`)
+else pass(`规则增至 ${cardCount} 条`)
+
+// 新增按钮必须常驻可见，不随内容滚走
+if (!(await page.getByRole('button', { name: L.add }).isVisible().catch(() => false))) {
+  note('规则多时「新增规则」不可见')
+} else pass('规则多时「新增规则」仍可见')
+
+// 最后一条（正在编辑）应已滚进列表可视区
+const layout = await page.evaluate(() => {
+  const list = document.querySelector('.wtw-list')
+  const cards = [...document.querySelectorAll('.wtw-card')]
+  const last = cards.at(-1)
+  if (list === null || last === undefined) return null
+  const lr = list.getBoundingClientRect()
+  const cr = last.getBoundingClientRect()
+  return { visible: cr.top < lr.bottom && cr.bottom > lr.top, scrolls: list.scrollHeight > list.clientHeight }
+})
+if (layout === null) note('拿不到列表与卡片位置')
+else {
+  if (!layout.visible) note('新增的规则没有滚进可视区')
+  else pass('新增后自动滚到该条')
+  pass(layout.scrolls ? '列表自身可滚动，头部按钮固定' : '内容未超出，无需滚动')
+}
+await page.screenshot({ path: `${OUT}/r08-many.png` })
+
 console.log(problems.length === 0 ? '\n全部通过' : `\n问题 ${problems.length} 项:\n` + problems.map(p => '  - ' + p).join('\n'))
 await browser.close()
 process.exit(problems.length === 0 ? 0 : 1)
