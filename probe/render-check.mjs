@@ -75,10 +75,35 @@ const harness = `<!doctype html>
   .ui-modal-content { display: flex; flex-direction: column; }
   .ui-modal-body { display: flex; flex-direction: column; min-width: 0; margin-top: 20px; padding: 0 24px; }
   .ui-modal-foot { display: flex; align-items: center; justify-content: flex-end; gap: 8px; padding: 0 24px; }
+  /* 抄宿主 Input.module.css：容器 32px 高、0.5px border-l4、layer-1 背景。 */
+  .ui-input-wrap { display: inline-flex; align-items: center; gap: 6px; width: 100%;
+    box-sizing: border-box; height: 32px; padding: 0 8px;
+    border: 0.5px solid var(--dsw-alias-border-l4, rgba(255,255,255,.2));
+    border-radius: var(--dsw-radius-md, 8px);
+    background: var(--dsw-alias-bg-layer-1, #232324); }
+  .ui-input-wrap:focus-within { border-color: var(--dsw-alias-state-business-primary, #7aaaff); }
+  .ui-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent;
+    color: var(--dsw-alias-label-primary, #f9fafb); font: inherit; font-size: 13px; }
   .ui-btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; cursor: pointer;
     border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; }
   .ui-btn.ui-primary { background: #f5f5f7; color: #1b1b1f; border-color: transparent; }
   .ui-modal-card { width: min(720px, 94vw); }
+  /* 复现宿主深色主题。取值直接抄自宿主 design-platform.css 的深色段，
+     不是随手编的：变量名或回退值写错时（例如用不存在的 --dsw-alias-border）
+     截图看不出问题，只有拿真实值才暴露"边框不可见"。 */
+  :root {
+    --dsw-alias-bg-base: rgb(15,17,21);
+    --dsw-alias-bg-layer-1: rgb(35,35,36);
+    --dsw-alias-bg-layer-2: rgb(46,46,48);
+    --dsw-alias-label-primary: rgb(249,250,251);
+    --dsw-alias-label-secondary: rgb(207,211,214);
+    --dsw-alias-label-tertiary: rgb(173,178,184);
+    --dsw-alias-border-l2: rgba(255,255,255,.12);
+    --dsw-alias-border-l3: rgba(255,255,255,.16);
+    --dsw-alias-border-l4: rgba(255,255,255,.2);
+    --dsw-alias-state-business-primary: rgb(122,170,255);
+    --dsw-radius-md: 8px;
+  }
 </style></head>
 <body>
 <div id="root"></div>
@@ -108,7 +133,11 @@ function Button(props) {
   const { variant, size, children, ...rest } = props;
   return h('button', { className: 'ui-btn ui-' + (variant || 'ghost'), ...rest }, children);
 }
-function Input(props) { return h('input', props); }
+// 宿主 Input 是"带边框的容器 + 无边框的 input"两层，桩也要还原，否则白底黑字
+// 是桩的假象，会误导成插件缺陷。
+function Input(props) {
+  return h('span', { className: 'ui-input-wrap' }, h('input', { className: 'ui-input', ...props }));
+}
 function Modal(props) {
   const { open, onClose, title, footer, children, className, contentClassName, closeLabel } = props;
   if (!open) return null;
@@ -324,7 +353,7 @@ else {
 }
 
 // 8. 展开态有完成/删除
-for (const label of [L.done, L.remove]) {
+for (const label of [L.done, L.remove, L.cancel]) {
   if (await page.getByRole('button', { name: label }).count() === 0) note(`展开态缺少「${label}」`)
   else pass(`展开态有「${label}」`)
 }
@@ -358,11 +387,49 @@ await page.screenshot({ path: `${OUT}/r06-warn.png` })
 await page.locator('.wtw-textarea').nth(1).fill('请按结构回答：\n<user>{{input}}</user>')
 await page.waitForTimeout(200)
 
-// 13. 删除
+// 12b. 规则级取消：新增的规则点取消应直接消失
+// 先收起所有已展开的卡片，避免前面的步骤留下展开态干扰这里的计数。
+for (let guard = 0; guard < 10; guard += 1) {
+  const open = page.locator('.wtw-card').getByRole('button', { name: L.done })
+  if (await open.count() === 0) break
+  await open.first().click()
+  await page.waitForTimeout(250)
+}
+const beforeNewCancel = await page.locator('.wtw-card').count()
+await page.getByRole('button', { name: L.add }).click()
+await page.waitForTimeout(400)
+// 新增那条是展开的，只有它有卡片内的「取消」；先确认它确实是新加的那张。
+const expandedCards = page.locator('.wtw-card').filter({ has: page.getByRole('button', { name: L.done }) })
+if (await expandedCards.count() !== 1) note(`展开中的卡片应恰好 1 张，实际 ${await expandedCards.count()}`)
+await expandedCards.getByRole('button', { name: L.cancel }).first().click()
+await page.waitForTimeout(400)
+const afterNewCancel = await page.locator('.wtw-card').count()
+if (afterNewCancel !== beforeNewCancel) note(`新增后点取消应移除该条: ${beforeNewCancel} → ${afterNewCancel}`)
+else pass('新增的规则点「取消」会整条移除')
+
+// 12c. 规则级取消：改回已有规则的字段后点取消应还原
+await page.getByRole('button', { name: L.add }).click()
+await page.waitForTimeout(400)
+await page.locator('.wtw-card input').first().fill('to-revert')
+await page.locator('.wtw-terms-input').first().fill('回滚词')
+await page.locator('.wtw-textarea').nth(1).fill('原样 {{input}}')
 await page.getByRole('button', { name: L.done }).first().click()
 await page.waitForTimeout(300)
+await page.getByRole('button', { name: L.edit }).first().click()
+await page.waitForTimeout(300)
+await page.locator('.wtw-card input').first().fill('changed-after-edit')
+await page.waitForTimeout(200)
+await page.locator('.wtw-card').getByRole('button', { name: L.cancel }).first().click()
+await page.waitForTimeout(400)
+// 按内容找那条规则，不能取 .first()——排在前面的可能是不相干的旧规则。
+const restoredIds = await page.locator('.wtw-id').allInnerTexts().catch(() => [])
+if (!restoredIds.includes('to-revert')) note(`取消应还原为展开时的值，实际 ${JSON.stringify(restoredIds)}`)
+else if (restoredIds.includes('changed-after-edit')) note(`取消没有还原改动，仍是 ${JSON.stringify(restoredIds)}`)
+else pass('已有规则点「取消」还原到编辑前')
+
+// 13. 删除（折叠态与展开态都有「删除」，这里在折叠态删一条）
 const beforeDelete = await page.locator('.wtw-card').count()
-await page.getByRole('button', { name: L.remove }).first().click()
+await page.locator('.wtw-collapsed').getByRole('button', { name: L.remove }).first().click()
 await page.waitForTimeout(400)
 const afterDelete = await page.locator('.wtw-card').count()
 if (afterDelete >= beforeDelete) note(`删除无效: ${beforeDelete} → ${afterDelete}`)

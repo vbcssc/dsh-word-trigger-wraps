@@ -208,6 +208,13 @@ test('底栏按钮不折行，取消能真正关闭面板', async () => {
     throw new Error(`unexpected require: ${id}`)
   }).__internals
 
+  // 输入框边框必须走宿主真实的主题变量。用不存在的 --dsw-alias-border 配
+  // rgba(0,0,0,.14) 回退值，在深色主题下等于没有边框。
+  assert.match(internals.CSS, /border: 0\.5px solid var\(--dsw-alias-border-l4/)
+  assert.ok(!/--dsw-alias-border[,)]/.test(internals.CSS), '不该再用不存在的 --dsw-alias-border')
+  // 背景不能用 transparent：原生下拉弹层会回落成白底白字。
+  assert.match(internals.CSS, /background: var\(--dsw-alias-bg-layer-1/)
+
   // 按钮文字必须禁止折行：底栏挤窄时「新增规则」会折成两行、看起来像竖排。
   assert.match(internals.CSS, /-footer button \{[^}]*white-space: nowrap/)
   // 路径不能再靠 ellipsis 截断。

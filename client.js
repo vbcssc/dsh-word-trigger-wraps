@@ -143,6 +143,7 @@ window.__ModuleLoader__.load({
     function blankEntry(index) {
       // 词语不能给空串：空串过不了校验，用户点保存会莫名其妙失败。放一个待替换的占位词。
       return {
+        uid: `new-${index}-${Date.now().toString(36)}`,
         id: `rule-${index}`,
         match: ['关键词'],
         template: '请按以下结构回应：\n1. \n2. \n<user>{{input}}</user>',
@@ -199,7 +200,7 @@ window.__ModuleLoader__.load({
      * @param {object} props - 槽位运行时传入的组件属性。
      * @returns {object|null} 元素。
      */
-    function EntryCard({ entry, index, expanded, onChange, onRemove, onToggle }) {
+    function EntryCard({ entry, index, expanded, onChange, onRemove, onToggle, onRevert, onEdit }) {
       const problems = localProblems(entry)
       const set = patch => onChange(index, { ...entry, ...patch })
 
@@ -210,7 +211,7 @@ window.__ModuleLoader__.load({
           h('span', { className: `${NS}-terms` }, terms.join(' / ') || translate('matchLabel')),
           h('span', { className: `${NS}-spacer` }),
           h('span', { className: `${NS}-count` }, translate('collapsedHint')(terms.length)),
-          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onToggle(index) }, translate('edit')),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onEdit(index) }, translate('edit')),
           h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, translate('remove')),
         )
       }
@@ -264,6 +265,7 @@ window.__ModuleLoader__.load({
             ),
           ),
           h('span', { className: `${NS}-spacer` }),
+          h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRevert(index) }, translate('cancel')),
           h(Button, { variant: 'ghost', size: 'sm', onClick: () => onRemove(index) }, translate('remove')),
           h(Button, { variant: 'primary', size: 'sm', onClick: () => onToggle(index) }, translate('done')),
         ),
@@ -289,6 +291,11 @@ window.__ModuleLoader__.load({
       const [entries, setEntries] = React.useState([])
       /** 展开中的规则下标集合。新增的自动展开。 */
       const [expanded, setExpanded] = React.useState({})
+      /**
+       * 每条规则开始编辑时的快照，用于「还原」。
+       * 数组里是 `undefined` 表示这条是本次新增的（没有已保存版本，还原等于丢弃）。
+       */
+      const [baseline, setBaseline] = React.useState({})
       const [message, setMessage] = React.useState('')
       const [directory, setDirectory] = React.useState('')
 
@@ -297,9 +304,10 @@ window.__ModuleLoader__.load({
         setPhase('loading')
         try {
           const body = await loadEntries(sessionId)
-          setEntries(body.entries ?? [])
+          setEntries((body.entries ?? []).map((entry, index) => ({ ...entry, uid: `e${index}` })))
           setDirectory(body.directory ?? '')
           setExpanded({})
+          setBaseline({})
           setMessage('')
           setPhase('ready')
         } catch (error) {
@@ -312,23 +320,88 @@ window.__ModuleLoader__.load({
 
       const busy = phase === 'saving'
 
+      /**
+       * 一条规则的身份键。
+       *
+       * 用下标作键会在删除后整体错位——快照会挂到另一条规则上。`uid` 在新增时生成，
+       * 载入时按下标补，所以删除、重排之后仍然指向同一条。
+       * @param {object} entry - 规则。
+       * @returns {string} 稳定键。
+       */
+      const keyOf = entry => entry.uid
+
       const change = (at, value) => setEntries(list => list.map((item, i) => (i === at ? value : item)))
       const remove = (at) => {
+        const target = entries[at]
         setEntries(list => list.filter((_item, i) => i !== at))
-        // 下标会整体前移，展开集合一律清空，避免展开错行。
-        setExpanded({})
-      }
-      const toggle = (at) => setExpanded(current => {
-        const next = { ...current }
-        if (next[at] === true) delete next[at]
-        else next[at] = true
-        return next
-      })
-      const add = () => {
-        setEntries(list => {
-          setExpanded(current => ({ ...current, [list.length]: true }))
-          return [...list, blankEntry(list.length + 1)]
+        setExpanded(current => {
+          const next = { ...current }
+          delete next[keyOf(target)]
+          return next
         })
+        setBaseline(current => {
+          const next = { ...current }
+          delete next[keyOf(target)]
+          return next
+        })
+      }
+      const toggle = (at) => {
+        const key = keyOf(entries[at])
+        setExpanded(current => {
+          const next = { ...current }
+          if (next[key] === true) delete next[key]
+          else next[key] = true
+          return next
+        })
+      }
+
+      /**
+       * 展开一条规则并记下快照。
+       * @param {number} at - 规则下标。
+       * @param {boolean} isNew - 本次新增的规则没有已保存版本。
+       * @returns {void}
+       */
+      const expand = (at, isNew) => {
+        const key = keyOf(entries[at])
+        setExpanded(current => ({ ...current, [key]: true }))
+        // 新增的规则快照记为 null：和"没有快照键"区分开，后者只会出现在不该还原的场合。
+        setBaseline(current => ({ ...current, [key]: isNew ? null : entries[at] }))
+      }
+
+      /**
+       * 还原一条规则的改动。
+       *
+       * 新增的规则直接移除；已有规则回到展开时的内容并收起。
+       * @param {number} at - 规则下标。
+       * @returns {void}
+       */
+      const revert = (at) => {
+        const key = keyOf(entries[at])
+        const before = baseline[key]
+        if (before === null || before === undefined) {
+          remove(at)
+          return
+        }
+        setEntries(list => list.map((item, i) => (i === at ? before : item)))
+        setExpanded(current => {
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+        setBaseline(current => {
+          const next = { ...current }
+          delete next[key]
+          return next
+        })
+      }
+
+      const add = () => {
+        // 在 setEntries 回调里再 setState 会让 updater 变成非纯函数，React 可能重跑它，
+        // 所以先算好新条目，再各自 setState 一次。
+        const fresh = blankEntry(entries.length + 1)
+        setEntries(list => [...list, fresh])
+        setExpanded(current => ({ ...current, [fresh.uid]: true }))
+        setBaseline(current => ({ ...current, [fresh.uid]: null }))
       }
 
       /**
@@ -382,13 +455,15 @@ window.__ModuleLoader__.load({
           entries.length === 0
             ? h('p', { className: `${NS}-empty` }, translate('empty'))
             : entries.map((entry, index) => h(EntryCard, {
-              key: `${entry.id}-${index}`,
+              key: entry.uid,
               entry,
               index,
-              expanded: expanded[index] === true,
+              expanded: expanded[entry.uid] === true,
               onChange: change,
               onRemove: remove,
               onToggle: toggle,
+              onRevert: revert,
+              onEdit: at => expand(at, false),
             })),
         ),
         h('div', { className: `${NS}-addrow` },
@@ -463,7 +538,7 @@ window.__ModuleLoader__.load({
   flex-direction: column;
   gap: 10px;
   padding: 10px 12px;
-  border: 1px solid var(--dsw-alias-border-secondary, var(--dsw-alias-border, rgba(0,0,0,.1)));
+  border: 0.5px solid var(--dsw-alias-border-l2, rgba(255, 255, 255, .12));
   border-radius: 10px;
   background: var(--dsw-alias-bg-layer-1, transparent);
 }
@@ -486,6 +561,8 @@ window.__ModuleLoader__.load({
 .${NS}-narrow input { width: 100%; }
 .${NS}-label { font-size: 12px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; }
 
+/* 与宿主 Input.module.css 对齐：0.5px 边框取自随主题切换的 border-l4，
+   回退值用半透明白——深色主题下写 rgba(0,0,0,.14) 等于看不见边框。 */
 .${NS}-textarea,
 .${NS}-select {
   width: 100%;
@@ -494,11 +571,27 @@ window.__ModuleLoader__.load({
   font-size: 13px;
   line-height: 20px;
   padding: 6px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--dsw-alias-border, rgba(0,0,0,.14));
-  background: var(--dsw-alias-bg, transparent);
-  color: inherit;
+  border-radius: var(--dsw-radius-md, 8px);
+  border: 0.5px solid var(--dsw-alias-border-l4, rgba(255, 255, 255, .2));
+  /* 不能用 transparent：原生下拉弹层不继承 select 背景，透明会回落成白底，
+     而文字跟随深色主题取浅色，于是白底白字。 */
+  background: var(--dsw-alias-bg-layer-1, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
   resize: vertical;
+}
+.${NS}-textarea:hover,
+.${NS}-select:hover {
+  border-color: var(--dsw-alias-border-l3, rgba(255, 255, 255, .28));
+}
+.${NS}-textarea:focus,
+.${NS}-select:focus {
+  outline: none;
+  border-color: var(--dsw-alias-state-business-primary, #4d6bfe);
+}
+/* 弹层由系统绘制，靠 option 自己的颜色兜住。 */
+.${NS}-select option {
+  background: var(--dsw-alias-bg-layer-2, Canvas);
+  color: var(--dsw-alias-label-primary, CanvasText);
 }
 .${NS}-terms-input { min-height: 56px; }
 
