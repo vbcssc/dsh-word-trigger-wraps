@@ -128,6 +128,8 @@ const h = React.createElement;
 
 /** 槽位运行时最小桩：登记注册项。 */
 window.__REGS__ = {};
+/** 同名槽位的全部注册项：keyed 座位会注册多条，只看最后一条会拿错。 */
+window.__REG_LIST__ = {};
 /** 已注册的标签页类型。 */
 window.__TAB_TYPES__ = [];
 window.__LOGS__ = [];
@@ -170,8 +172,15 @@ function Host() {
   const [openKind, setOpenKind] = React.useState(null);
   window.__SET_OPEN_KIND__ = setOpenKind;
   const type = window.__TAB_TYPES__[0];
-  const chip = window.__REGS__['sidebar.right.pane.tab.title'];
-  const body = window.__REGS__['sidebar.right.pane.tab'];
+  // 宿主的派发规则：按这个 kind 当前生效的**实现 id**取注册项，不是按 kind。
+  // 桩也必须照这条走，否则 key 写错时测试照样通过（真机上是一片"没有可用的查看方式"）。
+  const providerId = type === undefined ? undefined : type.id;
+  const pick = name => {
+    const reg = window.__REG_LIST__[name] ?? [];
+    return reg.find(entry => entry.options.key === providerId);
+  };
+  const chip = pick('sidebar.right.pane.tab.title');
+  const body = pick('sidebar.right.pane.tab');
   const cards = type && Array.isArray(type.guide) ? type.guide : [];
   return h('div', null,
     h('div', { className: 'wtw-guide' },
@@ -217,7 +226,13 @@ window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor
       inject(_name, fn) { try { return fn(); } catch (e) { record('inject-error', String(e && e.stack || e)); return () => {}; } },
       register(options, component) {
         window.__REGS__[options.name] = { options, component };
-        return () => { delete window.__REGS__[options.name]; };
+        const list = window.__REG_LIST__[options.name] ?? (window.__REG_LIST__[options.name] = []);
+        list.push({ options, component });
+        return () => {
+          delete window.__REGS__[options.name];
+          const at = list.findIndex(entry => entry.component === component);
+          if (at >= 0) list.splice(at, 1);
+        };
       },
       entries(name) { return window.__REGS__[name] ? [window.__REGS__[name]] : []; },
     },

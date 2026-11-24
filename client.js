@@ -32,8 +32,15 @@ window.__ModuleLoader__.load({
 
     /** 样式前缀。 */
     const NS = 'wtw'
-    /** 标签页类型判别值：`openTab` 用它开页，body/title 用它挂组件。 */
+    /** 标签页类型判别值：`openTab` 用它开页，也决定卡片点开的是哪一页。 */
     const TAB_KIND = 'word-trigger-wraps'
+    /**
+     * 标签页实现的唯一 id，也是 body / title 两个座位的**派发键**。
+     *
+     * 宿主按「这个 kind 当前生效的实现 id」派发（见 sidebar-right 的 slots 契约），
+     * 不是按 kind。写成 kind 时组件永远挂不上，标签页只显示"没有可用的查看方式"。
+     */
+    const TAB_ID = `${NS}-tabs`
 
     /**
      * 当前语言下的文案查询。
@@ -708,7 +715,7 @@ window.__ModuleLoader__.load({
         // 入口是右侧栏「开始」页的一张卡片：注册一个标签页类型，guide 条目就是那张卡。
         // 只注册卡片刻画而不注册类型是不行的——卡片列表来自已注册类型，点击要能开一个页面。
         own(() => ctx.sidebarRightTabs.register({
-          id: `${NS}-tabs`,
+          id: TAB_ID,
           kind: TAB_KIND,
           priority: 'extension',
           title: () => t('panelTitle'),
@@ -724,13 +731,11 @@ window.__ModuleLoader__.load({
         // 每次渲染都当成新类型，卸载重挂整棵子树。
         own(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab',
-          key: TAB_KIND,
-          locale: NS,
+          key: TAB_ID,
         }, WrapTab)), `${NS}: tab body`)
         own(() => ctx.slots.inject('sidebar.right.pane.tab.title', () => ctx.slots.register({
           name: 'sidebar.right.pane.tab.title',
-          key: TAB_KIND,
-          locale: NS,
+          key: TAB_ID,
         }, WrapTabTitle)), `${NS}: tab title`)
 
         try {

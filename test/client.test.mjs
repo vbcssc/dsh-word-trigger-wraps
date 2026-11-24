@@ -167,9 +167,11 @@ test('注册一个标签页类型，并在它的 body 与 title 座位挂上模�
   const title = registered['sidebar.right.pane.tab.title']
   assert.ok(body, '标签页 body 必须注册')
   assert.ok(title, '标签页标题必须注册')
-  // key 必须与类型判别值一致，否则点卡片打开的是空页。
-  assert.equal(body.options.key, type.kind)
-  assert.equal(title.options.key, type.kind)
+  // key 必须与**实现 id** 一致。宿主按"这个 kind 当前生效的实现 id"派发 body，
+  // 写成 kind 时组件永远挂不上，标签页只显示"这类内容还没有可用的查看方式"。
+  assert.equal(body.options.key, type.id)
+  assert.equal(title.options.key, type.id)
+  assert.notEqual(type.id, type.kind, 'id 与 kind 不是一回事，混用会派发不到')
 
   // body 是标签页形态：渲染出元素，且不套 Modal 外壳（没有遮罩可点）。
   const rendered = body.component({ sessionId: 's1' })
