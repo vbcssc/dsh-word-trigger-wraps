@@ -170,3 +170,20 @@ test('defaultsOf 产出解析器需要的默认值', () => {
   assert.equal(defaults.defaultMatchOn, 'leading')
   assert.equal(defaults.quoteUntrusted, true)
 })
+
+test('规则级 enabled：默认启用，false 生效，非法值报错', () => {
+  const base = 'version: 1\nrules:\n  - id: a\n    match:\n      - 分析\n    template: "{{input}}"\n'
+  // 缺省即启用：升级前写下的词表不会因此失效。
+  const omitted = parseWrapFile(base, { file: 'a.yaml', maxRules: 10 })
+  assert.equal(omitted.ok, true, JSON.stringify(omitted.issues ?? []))
+  assert.equal(omitted.rules[0].enabled, true)
+
+  const off = parseWrapFile(`${base}    enabled: false\n`, { file: 'a.yaml', maxRules: 10 })
+  assert.equal(off.ok, true, JSON.stringify(off.issues ?? []))
+  assert.equal(off.rules[0].enabled, false)
+
+  // 和插件级的总开关不是一回事：那条在顶层 defaults/config 里。
+  const bad = parseWrapFile(`${base}    enabled: yes\n`, { file: 'a.yaml', maxRules: 10 })
+  assert.equal(bad.ok, false)
+  assert.match(JSON.stringify(bad.issues), /enabled/)
+})

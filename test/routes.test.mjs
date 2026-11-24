@@ -109,7 +109,14 @@ test('保存写入文件，并立刻能被读回', async t => {
   assert.match(text, /version: 1/)
 
   const back = await handleGet(options)
-  assert.deepEqual(back.entries, [{ id: 'analyse', match: ['分析'], template: '{{input}}', matchOn: 'leading', priority: 0 }])
+  // 只断言这次保存关心的字段：新增字段（如 enabled）不该让这条用例反复失败。
+  assert.equal(back.entries.length, 1)
+  assert.deepEqual(
+    { id: back.entries[0].id, match: back.entries[0].match, template: back.entries[0].template },
+    { id: 'analyse', match: ['分析'], template: '{{input}}' },
+  )
+  assert.equal(back.entries[0].matchOn, 'leading')
+  assert.equal(back.entries[0].priority, 0)
 })
 
 test('保存拒绝非法条目，且不写文件', async t => {

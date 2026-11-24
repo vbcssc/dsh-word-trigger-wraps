@@ -19,7 +19,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Modal, Button, Input } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const { Modal, Button, Input, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
     // 槽位之间共享状态的正式约定：按钮与面板声明同一个 handle，渲染器按
     // 「handle × sessionId」共享实例。
 
@@ -81,6 +81,10 @@ window.__ModuleLoader__.load({
         done: '完成',
         collapsedHint: (n) => `${n} 个词`,
         ruleCount: (n) => `共 ${n} 条`,
+        enabledLabel: '启用这条规则',
+        enabledOn: '已启用，命中时生效',
+        enabledOff: '已停用，命中时跳过',
+        disabledCount: (n) => `其中 ${n} 条已停用`,
         removeConfirm: '再点一次删除',
         unsaved: '有未保存的修改',
       },
@@ -111,6 +115,10 @@ window.__ModuleLoader__.load({
         done: 'Done',
         collapsedHint: (n) => `${n} term${n === 1 ? '' : 's'}`,
         ruleCount: (n) => `${n} rule${n === 1 ? '' : 's'}`,
+        enabledLabel: 'Enable this rule',
+        enabledOn: 'Enabled',
+        enabledOff: 'Disabled, skipped on match',
+        disabledCount: (n) => `${n} disabled`,
         removeConfirm: 'Click again to delete',
         unsaved: 'Unsaved changes',
       },
@@ -159,6 +167,7 @@ window.__ModuleLoader__.load({
         template: '请按以下结构回应：\n1. \n2. \n<user>{{input}}</user>',
         matchOn: 'leading',
         priority: 0,
+        enabled: true,
       }
     }
 
@@ -199,6 +208,7 @@ window.__ModuleLoader__.load({
         template: entry.template,
         matchOn: entry.matchOn,
         priority: Number.isSafeInteger(Number(entry.priority)) ? Number(entry.priority) : 0,
+        enabled: entry.enabled !== false,
       }
     }
 
@@ -214,9 +224,21 @@ window.__ModuleLoader__.load({
       const problems = localProblems(entry)
       const set = patch => onChange(index, { ...entry, ...patch })
 
+      const on = entry.enabled !== false
+      const toggleOn = h(Switch, {
+        checked: on,
+        label: translate('enabledLabel'),
+        title: on ? translate('enabledOn') : translate('enabledOff'),
+        onChange: next => set({ enabled: next }),
+      })
+
       if (!expanded) {
         const terms = entry.match.filter(term => term.trim() !== '')
-        return h('div', { className: `${NS}-card ${NS}-collapsed`, 'data-wtw-uid': entry.uid },
+        return h('div', {
+          className: `${NS}-card ${NS}-collapsed${on ? '' : ` ${NS}-off`}`,
+          'data-wtw-uid': entry.uid,
+        },
+          toggleOn,
           h('span', { className: `${NS}-id` }, entry.id),
           h('span', { className: `${NS}-terms` }, terms.join(' / ') || translate('matchLabel')),
           h('span', { className: `${NS}-spacer` }),
@@ -226,8 +248,12 @@ window.__ModuleLoader__.load({
         )
       }
 
-      return h('div', { className: `${NS}-card`, 'data-wtw-uid': entry.uid },
+      return h('div', {
+        className: `${NS}-card${on ? '' : ` ${NS}-off`}`,
+        'data-wtw-uid': entry.uid,
+      },
         h('div', { className: `${NS}-row` },
+          h('span', { className: `${NS}-switchField` }, toggleOn),
           h('label', { className: `${NS}-field` },
             h('span', { className: `${NS}-label` }, translate('idLabel')),
             h(Input, {
@@ -341,6 +367,8 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { void reload() }, [reload])
 
       const busy = phase === 'saving'
+      /** 停用的条数：顶部计数要说清"共 N 条"里有多少不生效。 */
+      const offCount = entries.filter(entry => entry.enabled === false).length
 
       /**
        * 一条规则的身份键。
@@ -476,7 +504,10 @@ window.__ModuleLoader__.load({
           h(Button, { variant: 'outline', size: 'sm', disabled: busy, onClick: add }, translate('add')),
           h('span', { className: `${NS}-spacer` }),
           entries.length > 0
-            ? h('span', { className: `${NS}-count` }, translate('ruleCount')(entries.length))
+            ? h('span', { className: `${NS}-count` },
+                translate('ruleCount')(entries.length),
+                offCount > 0 ? ` · ${translate('disabledCount')(offCount)}` : null,
+              )
             : null,
         ),
         h('div', { key: 'list', className: `${NS}-list` },
@@ -586,6 +617,16 @@ window.__ModuleLoader__.load({
 .${NS}-spacer { flex: 1 1 auto; min-width: 0; }
 
 .${NS}-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* 开关是固定宽度的控件，别让它被 flex 拉长。 */
+.${NS}-card > .${NS}-switchField { flex: 0 0 auto; display: flex; align-items: center; }
+/* 右侧栏只有 ~420px：开关 + id + 优先级并排时，200px 的 basis 会把 id 挤到下一行。
+   卡片内允许 id 收得更窄，一行放得下。 */
+.${NS}-card > .${NS}-row > .${NS}-field { flex: 1 1 110px; }
+/* 停用的规则整条降透明度：扫一眼就知道哪条不生效，但仍可点开编辑。 */
+.${NS}-off > .${NS}-id,
+.${NS}-off > .${NS}-terms,
+.${NS}-off .${NS}-label { opacity: .5; }
+
 /* 展开态底部动作行：匹配位置在左，删除与完成靠右。 */
 .${NS}-actions { display: flex; gap: 8px; align-items: flex-end; }
 .${NS}-field { display: flex; flex-direction: column; gap: 4px; min-width: 0; }

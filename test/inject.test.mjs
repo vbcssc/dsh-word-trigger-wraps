@@ -72,6 +72,26 @@ test('未命中时消息原样放回（同一个对象）', () => {
   assert.equal(result.decision.messages[0], message)
 })
 
+test('停用的规则不改写消息', () => {
+  const message = userMessage('分析这个报错')
+  const result = applyWraps({
+    decision: { kind: 'enter', messages: [message] },
+    rules: [rule({ enabled: false })],
+  })
+  assert.equal(result.wrapped, 0)
+  assert.equal(result.decision.messages[0], message, '停用的规则不该动消息')
+})
+
+test('停用一条时其余规则照常生效', () => {
+  const message = userMessage('分析这个报错')
+  const result = applyWraps({
+    decision: { kind: 'enter', messages: [message] },
+    rules: [rule({ id: 'off', enabled: false }), rule({ id: 'on' })],
+  })
+  assert.equal(result.wrapped, 1)
+  assert.equal(result.decision.messages[0].source.wrappedBy, 'on')
+})
+
 test('不碰非用户消息', () => {
   const messages = [
     { id: 'a', role: 'user', content: [{ type: 'text', text: '分析' }], source: { kind: 'runtime-context' } },

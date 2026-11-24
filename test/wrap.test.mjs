@@ -4,7 +4,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 
-import { fillTemplate, findWrap, replaceMessageText, collectUserText, isTypedByUser, resolveWrap } from '../lib/wrap.js'
+import { fillTemplate, replaceMessageText, collectUserText, isTypedByUser, resolveWrap } from '../lib/wrap.js'
+
+/** 命中规则的 id；未命中为 undefined。`resolveWrap` 是唯一入口，测试只经它。 */
+const hitId = (rules, text) => resolveWrap(rules, text)?.rule.id
 
 /** 一条用户消息。 */
 function userMessage(text, extra = {}) {
@@ -45,26 +48,26 @@ test('模板里多处占位符全部替换', () => {
 })
 
 test('matchOn=leading 只看开头', () => {
-  assert.equal(findWrap([rule()], '分析一下这个报错'), rule().id)
-  assert.equal(findWrap([rule()], '帮我分析一下这个报错'), undefined)
+  assert.equal(hitId([rule()], '分析一下这个报错'), rule().id)
+  assert.equal(hitId([rule()], '帮我分析一下这个报错'), undefined)
 })
 
 test('matchOn=anywhere 看任意位置', () => {
-  assert.equal(findWrap([rule({ matchOn: 'anywhere' })], '帮我分析一下这个报错'), 'analyse')
+  assert.equal(hitId([rule({ matchOn: 'anywhere' })], '帮我分析一下这个报错'), 'analyse')
 })
 
 test('大小写不敏感', () => {
-  assert.equal(findWrap([rule({ match: ['Analyse'] })], 'analyse this'), 'analyse')
+  assert.equal(hitId([rule({ match: ['Analyse'] })], 'analyse this'), 'analyse')
 })
 
 test('leading 匹配会跳过开头的空白与标点', () => {
   // 用户常在词前打空格或全角冒号，那不该让规则失效。
-  assert.equal(findWrap([rule()], '  分析一下'), 'analyse')
+  assert.equal(hitId([rule()], '  分析一下'), 'analyse')
 })
 
 test('无命中时返回 undefined', () => {
-  assert.equal(findWrap([rule()], '完全无关'), undefined)
-  assert.equal(findWrap([], '分析'), undefined)
+  assert.equal(hitId([rule()], '完全无关'), undefined)
+  assert.equal(hitId([], '分析'), undefined)
 })
 
 test('按优先级顺序取第一条命中的规则', () => {
@@ -72,7 +75,21 @@ test('按优先级顺序取第一条命中的规则', () => {
     rule({ id: 'high', match: ['分析'], priority: 9 }),
     rule({ id: 'low', match: ['分析'], priority: 1 }),
   ]
-  assert.equal(findWrap(rules, '分析一下'), 'high')
+  assert.equal(hitId(rules, '分析一下'), 'high')
+})
+
+test('关掉的规则不命中', () => {
+  assert.equal(hitId([rule({ enabled: false })], '分析一下'), undefined)
+  // 同一词表里还有一条启用时，跳过的只是被关掉那条。
+  const rules = [rule({ id: 'off', enabled: false }), rule({ id: 'on' })]
+  assert.equal(hitId(rules, '分析一下'), 'on')
+})
+
+test('缺少 enabled 视为启用', () => {
+  // 升级前写下的词表没有这个字段，不能因此失效。
+  const bare = rule()
+  delete bare.enabled
+  assert.equal(hitId([bare], '分析一下'), 'analyse')
 })
 
 test('只识别用户亲手打的字', () => {

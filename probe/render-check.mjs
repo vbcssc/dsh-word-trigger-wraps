@@ -95,6 +95,14 @@ const harness = `<!doctype html>
   .ui-input-wrap:focus-within { border-color: var(--dsw-alias-state-business-primary, #7aaaff); }
   .ui-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent;
     color: var(--dsw-alias-label-primary, #f9fafb); font: inherit; font-size: 13px; }
+  /* 抄宿主 Switch：34x20 轨道 + 旋钮，选中时用强调色。 */
+  .ui-switch { position: relative; width: 34px; height: 20px; padding: 0; cursor: pointer;
+    border-radius: 999px; border: 1px solid rgba(255,255,255,.2); background: rgba(255,255,255,.12); }
+  .ui-switch[aria-checked="true"] { background: var(--dsw-alias-state-business-primary, #7aaaff);
+    border-color: transparent; }
+  .ui-switch-knob { position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; transition: transform .12s ease; }
+  .ui-switch[aria-checked="true"] .ui-switch-knob { transform: translateX(14px); }
   .ui-btn { font: inherit; font-size: 13px; padding: 5px 12px; border-radius: 8px; cursor: pointer;
     border: 1px solid rgba(255,255,255,.18); background: transparent; color: inherit; }
   .ui-btn.ui-primary { background: #f5f5f7; color: #1b1b1f; border-color: transparent; }
@@ -145,6 +153,17 @@ function Button(props) {
 function Input(props) {
   return h('span', { className: 'ui-input-wrap' }, h('input', { className: 'ui-input', ...props }));
 }
+// 宿主 Switch 是 role="switch" 的按钮，桩照此还原，才能用 getByRole('switch') 找到。
+function Switch(props) {
+  const { checked, onChange, label, disabled, title, className } = props;
+  return h('button', {
+    type: 'button', role: 'switch', 'aria-checked': checked, 'aria-label': label, title,
+    className: 'ui-switch' + (className ? ' ' + className : ''),
+    disabled: disabled === true,
+    onClick: () => onChange(!checked),
+  }, h('span', { className: 'ui-switch-knob' }));
+}
+
 function Modal(props) {
   const { open, onClose, title, footer, children, className, contentClassName, closeLabel } = props;
   if (!open) return null;
@@ -213,7 +232,7 @@ window.__ModuleLoader__ = { load: descriptor => { window.__PLUGIN__ = descriptor
   const descriptor = window.__PLUGIN__;
   const requireStub = id => {
     if (id === 'react') return React;
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal, Button, Input };
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal, Button, Input, Switch };
     throw new Error('unexpected require: ' + id);
   };
 
@@ -487,6 +506,34 @@ else pass(`规则增至 ${cardCount} 条`)
 if (!(await page.getByRole('button', { name: L.add }).isVisible().catch(() => false))) {
   note('规则多时「新增规则」不可见')
 } else pass('规则多时「新增规则」仍可见')
+
+// 17. 每条规则都有自己的启用开关，默认打开，能关掉。
+const switches = page.locator('.wtw-card [role="switch"]')
+const switchCount = await switches.count()
+const cardCountNow = await page.locator('.wtw-card').count()
+if (cardCountNow === 0) note('没有规则可测开关（用例位置错了，会假通过）')
+else if (switchCount !== cardCountNow) note(`每条规则应各有一个开关：${cardCountNow} 条 / ${switchCount} 个`)
+else pass(`每条规则都有开关（${switchCount} 个）`)
+
+const firstSwitch = switches.first()
+if (await firstSwitch.getAttribute('aria-checked') !== 'true') note('新建的规则应默认启用')
+else pass('规则默认启用')
+
+await firstSwitch.click()
+await page.waitForTimeout(300)
+if (await firstSwitch.getAttribute('aria-checked') !== 'false') note('点开关没有关掉该条')
+else pass('点开关能停用该条')
+if (await page.locator('.wtw-off').count() === 0) note('停用后没有视觉标记')
+else pass('停用的规则有视觉标记')
+if ((await page.locator('.wtw-count').first().innerText()).includes('停用')) pass('顶部计数显示停用条数')
+else note('顶部计数没有反映停用条数')
+await page.screenshot({ path: `${OUT}/r09-disabled.png` })
+
+// 再点回来，确认是双向的
+await firstSwitch.click()
+await page.waitForTimeout(300)
+if (await firstSwitch.getAttribute('aria-checked') !== 'true') note('再点开关没有恢复启用')
+else pass('再点开关恢复启用')
 
 // 最后一条（正在编辑）应已滚进列表可视区
 const layout = await page.evaluate(() => {

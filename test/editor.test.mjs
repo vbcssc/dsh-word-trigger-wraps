@@ -15,6 +15,8 @@ function entry(overrides = {}) {
     template: '请按结构回答：\n<user>{{input}}</user>',
     matchOn: 'leading',
     priority: 0,
+    // 默认启用：往返必须还原成 true，而不是丢掉这个字段。
+    enabled: true,
     ...overrides,
   }
 }
