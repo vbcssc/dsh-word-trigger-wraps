@@ -20,7 +20,7 @@ async function loadClient() {
   assert.equal(descriptor.id, 'dsh-word-trigger-wraps')
   const fakeRequire = id => {
     if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: () => null, Button: () => null, Input: () => null }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: () => null, Button: () => null, Input: () => null, IconListPenOutlineRegular: () => null }
     if (id === '@deepseek-ai/dsh-client-store') {
       // 只记录 init/actions，handle 本身在槽位运行时由宿主解析。
       return { defineStore: spec => ({ __store: spec }) }
@@ -37,11 +37,12 @@ test('两条路由常量与宿主一致', async () => {
   assert.equal(internals.SAVE_ROUTE, '/plugins/dsh-word-trigger-wraps/save')
 })
 
-test('插件名等于包名，声明了 slots 与 sidebarRightTabs', async () => {
+test('插件名等于包名，声明了 slots、sidebarRightTabs 与 sidebarRight', async () => {
   const { plugin } = await loadClient()
   assert.equal(plugin.name, 'dsh-word-trigger-wraps')
-  // 入口是右侧栏「开始」页的卡片，卡片来自已注册的标签页类型，所以要这两个服务。
-  assert.deepEqual(plugin.inject, ['slots', 'sidebarRightTabs'])
+  // 入口是「更多工具」里的一行：菜单席位来自 slots，类型来自 sidebarRightTabs，
+  // 行里开页用 sidebarRight。
+  assert.deepEqual(plugin.inject, ['slots', 'sidebarRightTabs', 'sidebarRight'])
   assert.equal(typeof plugin.apply, 'function')
 })
 
@@ -140,11 +141,12 @@ test('注册一个标签页类型，并在它的 body 与 title 座位挂上模�
         useCallback: fn => fn,
       }
     }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input', IconListPenOutlineRegular: 'Icon' }
     throw new Error(`unexpected require: ${id}`)
   }
   const plugin = bucket[0].factory(fakeRequire)
 
+  const opened = []
   const ctx = {
     effect: fn => fn(),
     slots: {
@@ -152,16 +154,25 @@ test('注册一个标签页类型，并在它的 body 与 title 座位挂上模�
       register: (options, component) => { registered[options.name] = { options, component } },
     },
     sidebarRightTabs: { register: definition => { tabTypes.push(definition); return () => {} } },
+    sidebarRight: { openTab: kind => { opened.push(kind) } },
   }
   plugin.apply(ctx)
 
-  // 卡片列表来自已注册的类型：只挂 body 而不注册类型，那张卡不会出现。
+  // 入口只有一个：「更多工具」里的一行。声明 guide 会让「开始」页再长出一张卡。
   assert.equal(tabTypes.length, 1, '必须注册一个标签页类型')
   const type = tabTypes[0]
   assert.equal(type.kind, 'word-trigger-wraps')
   assert.equal(typeof type.title, 'function')
-  assert.equal(type.guide?.length, 1, 'guide 条目决定「开始」页那张卡')
-  assert.equal(typeof type.guide[0].title, 'function')
+  assert.equal(type.guide, undefined, '不注册 guide 卡片，避免第二个入口')
+
+  // 菜单行点开后要用自己这个 kind 开页。
+  const row = registered['sidebar.right.tab.guide.actions']
+  assert.ok(row, '「更多工具」行必须注册')
+  const face = row.options.inject()
+  assert.equal(typeof face.label, 'string')
+  assert.equal(typeof face.onSelect, 'function')
+  face.onSelect()
+  assert.deepEqual(opened, ['word-trigger-wraps'], '菜单行必须打开本插件这一页')
 
   const body = registered['sidebar.right.pane.tab']
   const title = registered['sidebar.right.pane.tab.title']
@@ -190,7 +201,7 @@ test('底栏按钮不折行，取消能真正关闭面板', async () => {
   await import(`../client.js?v=${Math.random()}`)
   const internals = bucket[0].factory(id => {
     if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input', IconListPenOutlineRegular: 'Icon' }
     if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
     throw new Error(`unexpected require: ${id}`)
   }).__internals
@@ -231,7 +242,7 @@ test('pickLang 优先按浏览器语言判定', async () => {
     await import(`../client.js?v=${Math.random()}`)
     const internals = bucket[0].factory(id => {
       if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
-      if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'M', Button: 'B', Input: 'I' }
+      if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'M', Button: 'B', Input: 'I', IconListPenOutlineRegular: 'Icon' }
       if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
       throw new Error(`unexpected require: ${id}`)
     }).__internals
@@ -284,7 +295,7 @@ test('槽位注册的组件身份在多次 apply 之间保持不变', async () =
   await import(`../client.js?v=${Math.random()}`)
   const plugin = bucket[0].factory(id => {
     if (id === 'react') return { createElement: () => null, useState: () => [false, () => {}], useEffect: () => {}, useCallback: fn => fn }
-    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input' }
+    if (id === '@deepseek-ai/dsh-client-ui-primitives') return { Modal: 'Modal', Button: 'Button', Input: 'Input', IconListPenOutlineRegular: 'Icon' }
     if (id === '@deepseek-ai/dsh-client-store') return { defineStore: spec => ({ spec }) }
     throw new Error(`unexpected require: ${id}`)
   })

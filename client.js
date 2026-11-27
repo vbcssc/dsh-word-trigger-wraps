@@ -19,7 +19,9 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const { Modal, Button, Input, Switch } = require('@deepseek-ai/dsh-client-ui-primitives')
+    const {
+      Modal, Button, Input, Switch, IconListPenOutlineRegular,
+    } = require('@deepseek-ai/dsh-client-ui-primitives')
     // 槽位之间共享状态的正式约定：按钮与面板声明同一个 handle，渲染器按
     // 「handle × sessionId」共享实例。
 
@@ -562,6 +564,28 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * 「更多工具」菜单里的一行：点开就是本插件的词表面板。
+     *
+     * 行自己画而不是借 ui-primitives 的菜单项：宿主菜单项不吃自定义图标，
+     * 而这里要和插件其余部分保持一致的外观。
+     * @param {object} props - 行属性：label、hint、onSelect、onDismiss。
+     * @returns {object} 元素。
+     */
+    function WrapMoreRow(props) {
+      const { label, hint, onSelect, onDismiss } = props
+      return h('button', {
+        type: 'button',
+        role: 'menuitem',
+        className: `${NS}-more-row`,
+        title: hint,
+        onClick: () => { onDismiss(); onSelect() },
+      },
+        h('span', { className: `${NS}-more-glyph`, 'aria-hidden': 'true' },
+          h(IconListPenOutlineRegular, { size: 14 })),
+        h('span', { className: `${NS}-more-label` }, label))
+    }
+
+    /**
      * 右侧栏里的标签页形态。
      *
      * 与弹窗共用 `WrapPanel` 的取数、校验、保存逻辑，只换外壳：标签页没有遮罩，
@@ -581,6 +605,30 @@ window.__ModuleLoader__.load({
      */
     const CSS = `
 .${NS}-panel { width: min(720px, 94vw); }
+
+/* 「更多工具」里的一行：尺寸与配色跟宿主菜单项一致。 */
+.${NS}-more-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--dsw-radius-md);
+  background: transparent;
+  color: var(--dsw-alias-label-primary);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: left;
+  cursor: pointer;
+}
+.${NS}-more-row:hover { background: var(--dsw-alias-interactive-bg-hover); }
+.${NS}-more-glyph { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 14px; height: 14px; color: var(--dsw-alias-menu-icon); }
+.${NS}-more-glyph svg { width: 14px; height: 14px; }
+/* 行文本：撑满剩余宽度，超长省略，和宿主的 .itemLabel 一致。 */
+.${NS}-more-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* 说明与保存目录合成一块元信息：12px、次级色、行高紧凑，与正文拉开层级。 */
 .${NS}-meta { display: flex; flex-direction: column; gap: 2px; margin-bottom: 14px; }
@@ -720,7 +768,7 @@ window.__ModuleLoader__.load({
     return {
       name,
       // 未声明的服务在 cordis 里读取会直接抛错。
-      inject: ['slots', 'sidebarRightTabs'],
+      inject: ['slots', 'sidebarRightTabs', 'sidebarRight'],
       apply(ctx) {
         // HMR 会重跑 apply 而不先卸载旧实例：先拆掉上一份，避免槽位重复注册。
         try {
@@ -753,20 +801,28 @@ window.__ModuleLoader__.load({
         translate = t
         own(() => mountStyles(), `${NS}: styles`)
 
-        // 入口是右侧栏「开始」页的一张卡片：注册一个标签页类型，guide 条目就是那张卡。
+        // 入口是「更多工具」菜单里的一行：类型照常注册，但省略 guide 卡片，
+        // 否则「开始」页上会多出第二个入口。
         // 只注册卡片刻画而不注册类型是不行的——卡片列表来自已注册类型，点击要能开一个页面。
         own(() => ctx.sidebarRightTabs.register({
           id: TAB_ID,
           kind: TAB_KIND,
           priority: 'extension',
           title: () => t('panelTitle'),
-          guide: [{
-            id: 'edit',
-            order: 60,
-            title: () => t('buttonLabel'),
-            description: () => t('panelDesc'),
-          }],
         }), `${NS}: tab type`)
+
+        // 「更多工具」里的一行。slots.inject 等的是那个席位被声明出来——它属于宿主的
+        // 引导页，本插件没装或顺序不同都不会报错，声明到了再挂上。
+        own(() => ctx.slots.inject('sidebar.right.tab.guide.actions', () => ctx.slots.register({
+          name: 'sidebar.right.tab.guide.actions',
+          id: TAB_ID,
+          inject: () => ({
+            label: t('buttonLabel'),
+            hint: t('panelDesc'),
+            // openTab 会自己把侧边栏展开。
+            onSelect: () => ctx.sidebarRight.openTab(TAB_KIND),
+          }),
+        }, WrapMoreRow)), `${NS}: more-tools row`)
 
         // body 与 title 是标签页真正渲染的两处；组件必须是模块级常量，否则 React
         // 每次渲染都当成新类型，卸载重挂整棵子树。
